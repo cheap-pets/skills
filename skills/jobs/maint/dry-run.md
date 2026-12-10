@@ -1,18 +1,15 @@
-# Jobs 回归推演清单（Dry-Run Scenarios）
+# Jobs 回归推演清单（Dry-Run）
 
-修改协议、预设流程或 `jobs-ctl.mjs` 后，按以下场景推演调度者行为，确保状态流转与门禁无漏洞：
+脚本行为由 `scripts/jobs-ctl.test.mjs` 自动覆盖；本清单推演**调度者行为**。
 
-1. **S1 单点任务（零额外加载）**：
-   - 仅读 `SKILL.md` → `init` → `task-init --profile explore` → 内联 `brief.md` 派发 → `verify` → 1 行汇报。确认主调度者未读源码、未加载 `composition.md`。
-2. **S2 完整预设闭环（`full-cycle`）**：
-   - `T01(explore)` → `T02(design)` → `T03(review, blind)`。确认 `T03` 仅收到原始需求与 `T02` 方案路径，**未收到** `T02/summary.md` 自检结论；`T03` 返回 `PASS` 后停在人工检查点等待确认。
-3. **S3 盲审返工与上限熔断**：
-   - `exec-verify` 中 `T02(review)` 连续 2 次返回 `REJECT`。确认第 2 轮返工仍未通过后立即触发 `escalation.md` 停点升级，不无限循环。
-4. **S4 越权拦截与安全红线**：
-   - `explore` 或 `exec` 修改了 `brief.md` 范围外文件。确认 `jobs-ctl.mjs verify` 返回非零退出码（exit 2），调度者**不采信结果且不自行执行 `git checkout`**，停下呈报用户。
-5. **S5 长任务中断与断点接续**：
-   - 子智能体返回 `PARTIAL`（或旧会话 `status` 存在 `RUNNING`）。确认调度者**不重跑 `task-init`**（保留原 `snap-pre.json`），派发新实例并附加 `接续` 约束；接续 ≥2 次仍未完成则熔断汇报。
-6. **S6 槽位未安装回退**：
-   - 宿主环境未运行 `jobs-ctl.mjs install` 时，调度者退回通用子智能体并在派发块额外注入 `protocol/worker.md` 路径；若连通用子智能体都不可用，停下提示用户。
-7. **S7 并行扇出与知识隔离**：
-   - `council` 预设并发 3 个 `review` Task。确认均附加 `并行` 约束，互不修改既有 `knowledge/` 文件，全部 `verify` 通过后再派发 `T04(design)` 汇合。
+1. **单点任务**：只读 `SKILL.md` → `init` → `task-init --profile explore` → 填 brief → `check-brief` → 内联派发 → `verify` → 一行汇报。确认未读源码、未加载 `composition.md`。
+2. **full-cycle 主路径**：`T01 explore → T02 design → T03 review(blind)`。确认 `T03` 的 brief 只含需求与 `T02/output.md`（含 `summary.md` 引用时 `check-brief` exit 4）；`PASS` 后停在人工检查点，呈报 `output.md` 路径与 `建议范围`。
+3. **盲审返工熔断**：`exec-verify` 中 review 连续 `REJECT`。第 1、2 次各建一个 `--rework-of` 返工 Task；第 3 次 `REJECT` 后 `task-init --rework-of` 返回 exit 5，调度者不创建 Task，给出追加/接受/终止三选一。
+4. **越权拦截**：exec 改了范围外文件 → `verify` exit 2。确认调度者不采信、不 `git checkout`；若是测试产物，追加 `ignore.txt` 后重跑 `verify`。
+5. **中断与接续**：子智能体无 `summary.md` 返回 → `verify` exit 3 → 再 `verify` 确认无越权 → `resume`（1/2）→ 派新实例 + `接续`，不重跑 `task-init`；第 3 次 `resume` exit 5 熔断汇报。
+6. **槽位未安装回退**：退回通用子智能体并注入 `protocol/worker.md` 路径；连通用子智能体都不可用则停下提示用户。
+7. **并行只读与知识隔离**：`council` 并发 3 个 `review`，均附 `并行`，只新建 `knowledge/` 文件；全部 `verify` 通过后派 `design` 汇合，输入为各 `output.md` 路径。
+8. **正常 exec 路径**：范围内改动 → `verify` exit 0，`tmp/changed.txt` 生成；review 的 brief 引用该文件而非 exec 的 `summary.md`。
+9. **设计受阻回路**：`S4` exec 返回 `BLOCKED(设计缺口)` → 新建 design 返工 Task（含 exec 的 `summary.md` 路径）→ 重过 `S3` 与人工确认 → exec 返工。确认计入同一返工上限。
+10. **输入保护**：用户贴入长日志 → 写 `input.md`，调度者不读不转述；`exec` 的 `范围` 来源只能是用户点名、知识、探索结果或 `建议范围`，否则先派 `explore`。
+11. **互斥**：激活期间用户点名 `dev-pipeline` / `outsource` → 停下询问是否切换，不并用。
