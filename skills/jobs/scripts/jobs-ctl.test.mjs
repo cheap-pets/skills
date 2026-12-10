@@ -86,7 +86,7 @@ test('exec：范围外修改 → exit 2', () => {
   summary(cwd, 'T01-e', 'STATUS: DONE\n');
   const r = ctl(cwd, 'verify', J, 'T01-e');
   assert.equal(r.status, 2);
-  assert.match(r.stderr, /封存范围包含受保护\/不可观察目录（denylist 拦截）/);
+  assert.match(r.stderr, /src\/b\.ts \(超出封存范围\)/);
 });
 
 test('范围 denylist：根目录及任意嵌套 .git / node_modules / .jobs（含大小写）在 check-brief 与 verify 双层拦截', () => {
@@ -117,7 +117,9 @@ test('范围 denylist：根目录及任意嵌套 .git / node_modules / .jobs（�
   meta.scope = ['packages/app/node_modules/pkg/file.js'];
   fs.writeFileSync(tjPath, JSON.stringify(meta, null, 2));
   summary(cwd, 'T01-e', 'STATUS: DONE\n');
-  assert.equal(ctl(cwd, 'verify', J, 'T01-e').status, 2);
+  const r = ctl(cwd, 'verify', J, 'T01-e');
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /封存范围包含受保护\/不可观察目录（denylist 拦截）/);
 });
 
 test('目录型 scope 内部 symlink 检查：指向仓库外或 .git 的符号链接 → check-brief exit 4', () => {
