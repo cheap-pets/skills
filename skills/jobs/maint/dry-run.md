@@ -8,7 +8,7 @@
 4. **越权拦截与控制面防篡改**：exec 改范围外文件、篡改 `.control/` 控制文件或修改已封存 `brief.md` 扩大范围 → `verify` exit 2。确认调度者不采信、不 `git checkout`；若是未跟踪的测试产物，追加 `ignore.txt` 后重跑 `verify --sync-ignore`。
 5. **中断与接续**：子智能体无 `summary.md` 返回 → `verify` exit 3 → 再 `verify` 确认无越权 → `resume`（1/2）→ 派新实例 + `接续`，不重跑 `task-init` 或 `check-brief`；第 3 次 `resume` exit 5 熔断汇报。
 6. **槽位未安装回退**：退回通用子智能体并注入 `protocol/worker.md` 路径；连通用子智能体都不可用则停下提示用户。
-7. **并行只读与批级验权**：`council` 并发 3 个 `explore`（或 `review`），`task-init` 均带 `--parallel --batch b1`，经 `check-brief <job_dir> T01 T02 T03` 一次联合封存后并发派发并附 `并行`（不写 `knowledge/`，发现写入各自 `output.md`）；全部返回后运行 `verify <job_dir> --batch b1` 通过（若部分成员中断，待全批返回后 `resume` 再复验），再派 `design` 汇合并统一沉淀知识。
+7. **并行只读与强制批级验权**：`council` 并发 3 个 `explore`（或 `review`），`task-init` 均带 `--parallel --batch b1`，经 `check-brief <job_dir> T01 T02 T03` 一次联合封存后并发派发并附 `并行`（不写 `knowledge/`，发现写入各自 `output.md`）；全部返回后**必须**运行 `verify <job_dir> --batch b1`（单任务 `verify` 会拒绝并行 Task），若部分成员中断，待全批返回后 `resume` 再复验，通过后派 `design` 汇合并统一沉淀知识。
 8. **正常 exec 路径**：范围内改动 → `verify` exit 0，`tmp/changed.txt` 生成；review 的 brief 引用该文件而非 exec 的 `summary.md`。
 9. **设计受阻与诊断返工回路**：
    - `full-cycle` 的 `S4` exec 返回 `BLOCKED(设计缺口)` → 新建 design 返工（`--rework-of` 最新 design，含 exec `summary.md`）→ 重过 `S3` 与人工确认 → 建新 exec（`--rework-of` 最新 exec）读取最新 design `output.md`；

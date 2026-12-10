@@ -1,6 +1,7 @@
 // 回归自测：node --test scripts/jobs-ctl.test.mjs（仅维护时运行，运行时不加载）
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,11 +17,15 @@ function makeRepo({ git = true, ignoreJobs = false } = {}) {
   fs.mkdirSync(path.join(dir, 'docs'));
   fs.mkdirSync(path.join(dir, 'dist'));
   fs.mkdirSync(path.join(dir, 'node_modules/pkg'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'packages/app/node_modules/pkg'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'packages/tool/.git'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'src/a.ts'), 'a\n');
   fs.writeFileSync(path.join(dir, 'src/b.ts'), 'b\n');
   fs.writeFileSync(path.join(dir, 'docs/说明.md'), 'x\n');
   fs.writeFileSync(path.join(dir, 'dist/tracked.js'), 'v1\n');
   fs.writeFileSync(path.join(dir, 'node_modules/pkg/file.js'), 'm1\n');
+  fs.writeFileSync(path.join(dir, 'packages/app/node_modules/pkg/file.js'), 'm2\n');
+  fs.writeFileSync(path.join(dir, 'packages/tool/.git/config'), 'c1\n');
   if (ignoreJobs) fs.writeFileSync(path.join(dir, '.gitignore'), '.jobs/\n');
   if (git) {
     sh('git', ['init', '-q'], dir);
@@ -73,37 +78,70 @@ test('exec：范围外修改 → exit 2', () => {
   assert.equal(ctl(cwd, 'verify', J, 'T01-e').status, 2);
 });
 
-test('范围 denylist：.git / node_modules / .jobs 在 check-brief 被拒绝，且 verify 层二次拦截', () => {
+test('范围 denylist：根目录及任意嵌套 .git / node_modules / .jobs（含大小写）在 check-brief 与 verify 双层拦截', () => {
   const cwd = makeRepo({ ignoreJobs: true });
   newTask(cwd, 'T01-e', 'exec');
   setField(cwd, 'T01-e', '目标', '改受保护目录');
   setField(cwd, 'T01-e', '完成判据', '完成');
 
-  for (const forbidden of ['.git/config', 'node_modules/pkg/file.js', `${J}/.control/T01-e/task.json`, '.jobs/', '.jobs/j/INDEX.md']) {
+  for (const forbidden of [
+    '.git/config',
+    'node_modules/pkg/file.js',
+    'packages/app/node_modules/pkg/file.js',
+    'packages/tool/.git/config',
+    'packages/tool/.GIT/config',
+    'packages/app/Node_Modules/pkg/file.js',
+    `${J}/.control/T01-e/task.json`,
+    '.jobs/',
+    '.jobs/j/INDEX.md'
+  ]) {
     setField(cwd, 'T01-e', '范围', forbidden);
     assert.equal(ctl(cwd, 'check-brief', J, 'T01-e').status, 4, `check-brief should reject ${forbidden}`);
   }
 
-  // 即使人为绕过 check-brief 将 .jobs/ 注入已封存控制记录，verify 仍须 denylist 拦截（exit 2）
+  // 即使人为绕过 check-brief 将嵌套受保护路径注入已封存控制记录，verify 仍须 denylist 拦截（exit 2）
   sealTask(cwd, 'T01-e', { scope: 'src/a.ts' });
   const tjPath = path.join(cwd, J, '.control/T01-e/task.json');
   const meta = JSON.parse(fs.readFileSync(tjPath, 'utf8'));
-  meta.scope = ['.jobs/j/INDEX.md'];
+  meta.scope = ['packages/app/node_modules/pkg/file.js'];
   fs.writeFileSync(tjPath, JSON.stringify(meta, null, 2));
   summary(cwd, 'T01-e', 'STATUS: DONE\n');
   assert.equal(ctl(cwd, 'verify', J, 'T01-e').status, 2);
 });
 
+test('目录型 scope 内部 symlink 检查：指向仓库外或 .git 的符号链接 → check-brief exit 4', () => {
+  const cwd = makeRepo();
+  const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jobs-outside-'));
+  fs.writeFileSync(path.join(outsideDir, 'secret.txt'), 's\n');
+
+  newTask(cwd, 'T01-e', 'exec');
+  setField(cwd, 'T01-e', '目标', '目录改码');
+  setField(cwd, 'T01-e', '完成判据', '完成');
+  setField(cwd, 'T01-e', '范围', 'src/');
+
+  try {
+    fs.symlinkSync(outsideDir, path.join(cwd, 'src/ext-link'));
+    assert.equal(ctl(cwd, 'check-brief', J, 'T01-e').status, 4);
+    fs.unlinkSync(path.join(cwd, 'src/ext-link'));
+
+    fs.symlinkSync(path.join(cwd, '.git'), path.join(cwd, 'src/git-link'));
+    assert.equal(ctl(cwd, 'check-brief', J, 'T01-e').status, 4);
+    fs.unlinkSync(path.join(cwd, 'src/git-link'));
+  } catch {
+    // 无 symlink 权限环境跳过
+  }
+
+  assert.equal(ctl(cwd, 'check-brief', J, 'T01-e').status, 0);
+});
+
 test('控制面与任务输入防篡改（fail-closed）：改范围/目标/input.md/task.json/snap-pre/resume.count → exit 2', () => {
   const cwd = makeRepo({ ignoreJobs: true });
 
-  // 1) 未封存直接 verify → exit 2
   newTask(cwd, 'T01-u', 'explore');
   output(cwd, 'T01-u');
   summary(cwd, 'T01-u', 'STATUS: DONE\n');
   assert.equal(ctl(cwd, 'verify', J, 'T01-u').status, 2);
 
-  // 2) 封存后将 exec 范围从 src/a.ts 改为 src/b.ts 并修改 src/b.ts → exit 2
   newTask(cwd, 'T02-e', 'exec');
   sealTask(cwd, 'T02-e', { scope: 'src/a.ts' });
   setField(cwd, 'T02-e', '范围', 'src/b.ts');
@@ -111,7 +149,6 @@ test('控制面与任务输入防篡改（fail-closed）：改范围/目标/inpu
   summary(cwd, 'T02-e', 'STATUS: DONE\n');
   assert.equal(ctl(cwd, 'verify', J, 'T02-e').status, 2);
 
-  // 3) 封存后仅修改 brief.md 的目标 → brief 哈希不匹配 exit 2
   newTask(cwd, 'T03-b', 'explore');
   sealTask(cwd, 'T03-b');
   setField(cwd, 'T03-b', '目标', '被篡改的目标');
@@ -119,7 +156,6 @@ test('控制面与任务输入防篡改（fail-closed）：改范围/目标/inpu
   summary(cwd, 'T03-b', 'STATUS: DONE\n');
   assert.equal(ctl(cwd, 'verify', J, 'T03-b').status, 2);
 
-  // 4) 封存后修改本 Task 的 input.md（不再整体豁免 taskDir）→ exit 2
   newTask(cwd, 'T04-i', 'explore');
   write(cwd, `${J}/tasks/T04-i/input.md`, 'original input\n');
   sealTask(cwd, 'T04-i');
@@ -128,7 +164,6 @@ test('控制面与任务输入防篡改（fail-closed）：改范围/目标/inpu
   summary(cwd, 'T04-i', 'STATUS: DONE\n');
   assert.equal(ctl(cwd, 'verify', J, 'T04-i').status, 2);
 
-  // 5) 修改或删除 .control/<task>/task.json → exit 2
   newTask(cwd, 'T05-x', 'explore');
   sealTask(cwd, 'T05-x');
   const taskJson = path.join(cwd, J, '.control/T05-x/task.json');
@@ -140,7 +175,6 @@ test('控制面与任务输入防篡改（fail-closed）：改范围/目标/inpu
   fs.unlinkSync(taskJson);
   assert.equal(ctl(cwd, 'verify', J, 'T05-x').status, 2);
 
-  // 6) 修改 .control/<task>/snap-pre.json → exit 2
   newTask(cwd, 'T06-x', 'explore');
   sealTask(cwd, 'T06-x');
   fs.appendFileSync(path.join(cwd, J, '.control/T06-x/snap-pre.json'), '\n');
@@ -148,7 +182,6 @@ test('控制面与任务输入防篡改（fail-closed）：改范围/目标/inpu
   summary(cwd, 'T06-x', 'STATUS: DONE\n');
   assert.equal(ctl(cwd, 'verify', J, 'T06-x').status, 2);
 
-  // 7) 篡改 .control/<task>/resume.count 重置计数 → verify exit 2
   newTask(cwd, 'T07-x', 'explore');
   sealTask(cwd, 'T07-x');
   assert.equal(ctl(cwd, 'resume', J, 'T07-x').status, 0);
@@ -171,7 +204,7 @@ test('一次性封存与防重置：封存后再次 check-brief → exit 4；tas
   assert.equal(fs.readFileSync(snapPath, 'utf8'), snapBefore);
 });
 
-test('并行批次完整闭环：联合封存、非首成员 resume 同步、批级/单任务验权、知识隔离与跨 Task 保护', () => {
+test('并行批次强制走批级验权：单任务 verify 拒绝；非首成员 resume 同步；知识隔离与跨 Task 保护', () => {
   const cwd = makeRepo({ ignoreJobs: true });
   ctl(cwd, 'init', J);
   write(cwd, `${J}/knowledge/old.md`, 'v1\n');
@@ -184,31 +217,32 @@ test('并行批次完整闭环：联合封存、非首成员 resume 同步、批
     setField(cwd, s, '完成判据', '产出观点');
   }
 
-  // 分次部分封存同批次成员必须被拒绝（exit 4）
   assert.equal(ctl(cwd, 'check-brief', J, 'T01-p', 'T02-p').status, 4);
-  // 一次联合封存全部成员通过
   assert.equal(ctl(cwd, 'check-brief', J, 'T01-p', 'T02-p', 'T03-p').status, 0);
 
-  // T01 与 T03 正常产出，T02 中断尚未产出 summary.md → verify --batch 必须返回 exit 3（结果不完整）
   output(cwd, 'T01-p', '# View 1\n');
   summary(cwd, 'T01-p', 'STATUS: DONE\n');
   output(cwd, 'T03-p', '# View 3\n');
   summary(cwd, 'T03-p', 'STATUS: DONE\n');
-  assert.equal(ctl(cwd, 'verify', J, '--batch', 'b1').status, 3);
 
-  // 遗漏 T03 调用多参数批级 verify → 必须 fail-closed（exit 2）
+  // 并行任务调用单任务 verify 必须直接拒绝（exit 2），禁止绕过批级校验
+  assert.equal(ctl(cwd, 'verify', J, 'T01-p').status, 2);
+
+  // T02 缺 summary.md → verify --batch 返回 exit 3
+  assert.equal(ctl(cwd, 'verify', J, '--batch', 'b1').status, 3);
+  // 遗漏 T03 调用多参数批级 verify → fail-closed exit 2
   assert.equal(ctl(cwd, 'verify', J, 'T01-p', 'T02-p').status, 2);
 
-  // 对非首个成员 T02 执行 resume，随后补齐产物 → 批级与所有成员单任务 verify 均应通过
+  // 对非首个成员 T02 执行 resume，随后补齐产物 → verify --batch 通过，单任务 verify 仍拒绝
   assert.equal(ctl(cwd, 'resume', J, 'T02-p').status, 0);
   output(cwd, 'T02-p', '# View 2\n');
   summary(cwd, 'T02-p', 'STATUS: DONE\n');
   assert.equal(ctl(cwd, 'verify', J, '--batch', 'b1').status, 0);
   assert.equal(ctl(cwd, 'verify', J, 'T01-p', 'T02-p', 'T03-p').status, 0);
-  assert.equal(ctl(cwd, 'verify', J, 'T01-p').status, 0);
-  assert.equal(ctl(cwd, 'verify', J, 'T02-p').status, 0);
+  assert.equal(ctl(cwd, 'verify', J, 'T01-p').status, 2);
+  assert.equal(ctl(cwd, 'verify', J, 'T02-p').status, 2);
 
-  // 并行任务禁止写入 knowledge/（包括新建与修改），避免同名竞争 → exit 2
+  // 并行任务禁止写入 knowledge/ → exit 2
   write(cwd, `${J}/knowledge/new1.md`, 'k1\n');
   assert.equal(ctl(cwd, 'verify', J, '--batch', 'b1').status, 2);
   fs.unlinkSync(path.join(cwd, J, 'knowledge/new1.md'));
@@ -217,18 +251,16 @@ test('并行批次完整闭环：联合封存、非首成员 resume 同步、批
   const t02Brief = path.join(cwd, J, 'tasks/T02-p/brief.md');
   const origT02Brief = fs.readFileSync(t02Brief, 'utf8');
   fs.appendFileSync(t02Brief, 'tamper\n');
-  assert.equal(ctl(cwd, 'verify', J, 'T01-p').status, 2);
   assert.equal(ctl(cwd, 'verify', J, '--batch', 'b1').status, 2);
   fs.writeFileSync(t02Brief, origT02Brief);
 
   // 跨 Task 篡改兄弟控制记录 → exit 2
   const t02Ctrl = path.join(cwd, J, '.control/T02-p/task.json');
   fs.appendFileSync(t02Ctrl, '\n');
-  assert.equal(ctl(cwd, 'verify', J, 'T01-p').status, 2);
   assert.equal(ctl(cwd, 'verify', J, '--batch', 'b1').status, 2);
 });
 
-test('批级防篡改：batch record 损坏或成员快照不同源 → fail-closed', async () => {
+test('批级防篡改与 resume 预检：成员快照损坏/不同源或 batch record 损坏 → fail-closed', () => {
   const cwd = makeRepo({ ignoreJobs: true });
   ctl(cwd, 'init', J);
   assert.equal(ctl(cwd, 'task-init', J, 'T01-p', '--profile', 'explore', '--parallel', '--batch', 'b2').status, 0);
@@ -241,23 +273,31 @@ test('批级防篡改：batch record 损坏或成员快照不同源 → fail-clo
   output(cwd, 'T01-p'); summary(cwd, 'T01-p', 'STATUS: DONE\n');
   output(cwd, 'T02-p'); summary(cwd, 'T02-p', 'STATUS: DONE\n');
 
-  // 人为让 T02 的快照 HEAD 与 T01 不同源（同时重签 snap.sha256）→ 批级 verify 必须检测到不同源并 exit 2
+  // 1) 兄弟快照哈希损坏时：单任务 verify、批级 verify 与 resume 均必须失败，且不递增 resume.count
   const snap2Path = path.join(cwd, J, '.control/T02-p/snap-pre.json');
-  const snap2 = JSON.parse(fs.readFileSync(snap2Path, 'utf8'));
+  const seal2Path = path.join(cwd, J, '.control/T02-p/snap.sha256');
   const origSnap2 = fs.readFileSync(snap2Path, 'utf8');
-  const origSeal2 = fs.readFileSync(path.join(cwd, J, '.control/T02-p/snap.sha256'), 'utf8');
+  const origSeal2 = fs.readFileSync(seal2Path, 'utf8');
+  fs.appendFileSync(snap2Path, '\n');
+  assert.equal(ctl(cwd, 'verify', J, 'T01-p').status, 2);
+  assert.equal(ctl(cwd, 'verify', J, '--batch', 'b2').status, 2);
+  assert.equal(ctl(cwd, 'resume', J, 'T01-p').status, 2);
+  assert.equal(fs.readFileSync(path.join(cwd, J, '.control/T01-p/resume.count'), 'utf8').trim(), '0');
+
+  // 2) 人为让 T02 的快照 HEAD 与 T01 不同源（重签 snap.sha256）→ 批级 verify exit 2
+  const snap2 = JSON.parse(origSnap2);
   snap2.head = '0000000000000000000000000000000000000000';
   fs.writeFileSync(snap2Path, JSON.stringify(snap2, null, 2));
-  const cryptoMod = await import('node:crypto');
-  const newHash = cryptoMod.createHash('sha256').update(fs.readFileSync(snap2Path)).digest('hex');
-  fs.writeFileSync(path.join(cwd, J, '.control/T02-p/snap.sha256'), newHash + '\n');
+  const newHash = crypto.createHash('sha256').update(fs.readFileSync(snap2Path)).digest('hex');
+  fs.writeFileSync(seal2Path, newHash + '\n');
   assert.equal(ctl(cwd, 'verify', J, '--batch', 'b2').status, 2);
 
-  // 恢复快照，测试损坏 batch record → verify --batch 必须失败（exit 2）
+  // 3) 恢复快照，测试损坏 batch record → verify --batch 与 resume 均失败
   fs.writeFileSync(snap2Path, origSnap2);
-  fs.writeFileSync(path.join(cwd, J, '.control/T02-p/snap.sha256'), origSeal2);
+  fs.writeFileSync(seal2Path, origSeal2);
   fs.writeFileSync(path.join(cwd, J, '.control/batches/b2.json'), '{corrupted-json');
   assert.equal(ctl(cwd, 'verify', J, '--batch', 'b2').status, 2);
+  assert.equal(ctl(cwd, 'resume', J, 'T01-p').status, 2);
 });
 
 test('review(readonly)：开工前已脏的中文文件被二次修改 → exit 2', () => {
@@ -403,6 +443,7 @@ test('check-brief：范围路径越界（../、绝对路径、盘符、symlink�
     fs.symlinkSync(outsideDir, path.join(cwd, 'src/ext-link'));
     setField(cwd, 'T01-e', '范围', 'src/ext-link/secret.txt');
     assert.equal(ctl(cwd, 'check-brief', J, 'T01-e').status, 4);
+    fs.unlinkSync(path.join(cwd, 'src/ext-link'));
   } catch {
     // 无 symlink 权限环境跳过
   }
@@ -461,9 +502,11 @@ test('返工链：禁止同父分叉断链，连续链达上限 exit 5；status 
   assert.match(st, /未完成\/待处理:.*T03-d/);
 });
 
-test('resume：第 3 次接续熔断 exit 5，且不误报 resume.count / run.log 越权', () => {
+test('resume：第 3 次接续熔断 exit 5；快照缺失时拒绝接续', () => {
   const cwd = makeRepo({ ignoreJobs: true });
   newTask(cwd, 'T01-e', 'exec');
+  // 未封存拒绝接续
+  assert.equal(ctl(cwd, 'resume', J, 'T01-e').status, 2);
   sealTask(cwd, 'T01-e', { scope: 'src/a.ts' });
   assert.equal(ctl(cwd, 'resume', J, 'T01-e').status, 0);
   summary(cwd, 'T01-e', 'STATUS: DONE\n');
