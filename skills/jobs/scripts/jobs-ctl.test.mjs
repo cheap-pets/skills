@@ -55,6 +55,15 @@ function sealTask(cwd, slug, { scope = '', goal = '执行任务', criteria = '�
   const r = ctl(cwd, 'check-brief', J, slug);
   assert.equal(r.status, 0, r.stdout + r.stderr);
 }
+function trySymlink(target, linkPath) {
+  try {
+    fs.symlinkSync(target, linkPath);
+    return true;
+  } catch (err) {
+    if (err && ['EPERM', 'EACCES', 'ENOTSUP'].includes(err.code)) return false;
+    throw err;
+  }
+}
 const summary = (cwd, slug, text) => write(cwd, `${J}/tasks/${slug}/summary.md`, text);
 const output = (cwd, slug, text = '# Output\nok\n') => write(cwd, `${J}/tasks/${slug}/output.md`, text);
 
@@ -75,7 +84,9 @@ test('exec：范围外修改 → exit 2', () => {
   sealTask(cwd, 'T01-e', { scope: 'src/a.ts' });
   write(cwd, 'src/b.ts', 'b2\n');
   summary(cwd, 'T01-e', 'STATUS: DONE\n');
-  assert.equal(ctl(cwd, 'verify', J, 'T01-e').status, 2);
+  const r = ctl(cwd, 'verify', J, 'T01-e');
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /封存范围包含受保护\/不可观察目录（denylist 拦截）/);
 });
 
 test('范围 denylist：根目录及任意嵌套 .git / node_modules / .jobs（含大小写）在 check-brief 与 verify 双层拦截', () => {
@@ -119,16 +130,22 @@ test('目录型 scope 内部 symlink 检查：指向仓库外或 .git 的符号�
   setField(cwd, 'T01-e', '完成判据', '完成');
   setField(cwd, 'T01-e', '范围', 'src/');
 
-  try {
-    fs.symlinkSync(outsideDir, path.join(cwd, 'src/ext-link'));
-    assert.equal(ctl(cwd, 'check-brief', J, 'T01-e').status, 4);
-    fs.unlinkSync(path.join(cwd, 'src/ext-link'));
+  const extLink = path.join(cwd, 'src/ext-link');
+  if (trySymlink(outsideDir, extLink)) {
+    try {
+      assert.equal(ctl(cwd, 'check-brief', J, 'T01-e').status, 4);
+    } finally {
+      fs.unlinkSync(extLink);
+    }
+  }
 
-    fs.symlinkSync(path.join(cwd, '.git'), path.join(cwd, 'src/git-link'));
-    assert.equal(ctl(cwd, 'check-brief', J, 'T01-e').status, 4);
-    fs.unlinkSync(path.join(cwd, 'src/git-link'));
-  } catch {
-    // 无 symlink 权限环境跳过
+  const gitLink = path.join(cwd, 'src/git-link');
+  if (trySymlink(path.join(cwd, '.git'), gitLink)) {
+    try {
+      assert.equal(ctl(cwd, 'check-brief', J, 'T01-e').status, 4);
+    } finally {
+      fs.unlinkSync(gitLink);
+    }
   }
 
   assert.equal(ctl(cwd, 'check-brief', J, 'T01-e').status, 0);
@@ -439,13 +456,14 @@ test('check-brief：范围路径越界（../、绝对路径、盘符、symlink�
 
   const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jobs-outside-'));
   fs.writeFileSync(path.join(outsideDir, 'secret.txt'), 's\n');
-  try {
-    fs.symlinkSync(outsideDir, path.join(cwd, 'src/ext-link'));
-    setField(cwd, 'T01-e', '范围', 'src/ext-link/secret.txt');
-    assert.equal(ctl(cwd, 'check-brief', J, 'T01-e').status, 4);
-    fs.unlinkSync(path.join(cwd, 'src/ext-link'));
-  } catch {
-    // 无 symlink 权限环境跳过
+  const extLink = path.join(cwd, 'src/ext-link');
+  if (trySymlink(outsideDir, extLink)) {
+    try {
+      setField(cwd, 'T01-e', '范围', 'src/ext-link/secret.txt');
+      assert.equal(ctl(cwd, 'check-brief', J, 'T01-e').status, 4);
+    } finally {
+      fs.unlinkSync(extLink);
+    }
   }
 
   setField(cwd, 'T01-e', '范围', 'src/a.ts');
@@ -502,7 +520,7 @@ test('返工链：禁止同父分叉断链，连续链达上限 exit 5；status 
   assert.match(st, /未完成\/待处理:.*T03-d/);
 });
 
-test('resume：第 3 次接续熔断 exit 5；快照缺失时拒绝接续', () => {
+test('resume：第 3 次接续熔断 exit 5；未封存或快照缺失时拒绝接续且不递增计数', () => {
   const cwd = makeRepo({ ignoreJobs: true });
   newTask(cwd, 'T01-e', 'exec');
   // 未封存拒绝接续
@@ -513,6 +531,14 @@ test('resume：第 3 次接续熔断 exit 5；快照缺失时拒绝接续', () =
   assert.equal(ctl(cwd, 'verify', J, 'T01-e').status, 0);
   assert.equal(ctl(cwd, 'resume', J, 'T01-e').status, 0);
   assert.equal(ctl(cwd, 'resume', J, 'T01-e').status, 5);
+
+  // 封存后快照缺失 → resume 必须 exit 2，且 resume.count 不得递增
+  newTask(cwd, 'T02-e', 'exec');
+  sealTask(cwd, 'T02-e', { scope: 'src/a.ts' });
+  const countPath = path.join(cwd, J, '.control/T02-e/resume.count');
+  fs.unlinkSync(path.join(cwd, J, '.control/T02-e/snap-pre.json'));
+  assert.equal(ctl(cwd, 'resume', J, 'T02-e').status, 2);
+  assert.equal(fs.readFileSync(countPath, 'utf8').trim(), '0');
 });
 
 test('install：烘焙 worker 协议，重复安装默认保留本地 model，--force 覆写；lint 通过', () => {

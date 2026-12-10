@@ -69,7 +69,7 @@ disable-model-invocation: true
 5. **并行**：仅限互不依赖的只读任务（`explore` / `review` / `design`），`task-init` 加 `--parallel`（多批时可指定 `--batch <id>`），并用 `check-brief <job_dir> <T01> <T02> ...` 联合封存后在同一条消息派发并注明 `并行`。`exec` 永不并行。
 
 ### Step 3：门禁与推进
-1. 返回后立即执行门禁验权：普通 Task 运行 `jobs-ctl.mjs verify <job_dir> <Txx-slug>`；并行批次待全部成员返回后**必须**只执行一次 `jobs-ctl.mjs verify <job_dir> --batch <id>`（单任务 `verify` 会直接拒绝并行 Task，防止绕过批级校验）：
+1. 返回后立即执行门禁验权：普通 Task 运行 `jobs-ctl.mjs verify <job_dir> <Txx-slug>`；并行批次待全部成员返回后统一使用 `jobs-ctl.mjs verify <job_dir> --batch <id>` 验权，禁止逐个 Task 验权（单任务 `verify` 会直接拒绝并行 Task，防止绕过批级校验）；若成员接续后需重新验收，再执行批级验权：
 
 | exit | 含义 | 动作 |
 |---|---|---|
