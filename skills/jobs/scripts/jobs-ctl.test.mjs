@@ -161,7 +161,7 @@ test('--parallel：允许新建 knowledge/ 文件，但修改既有 knowledge/ �
   assert.equal(ctl(cwd, 'verify', J, 'T01-p').status, 2);
 });
 
-test('HEAD 变更检测：Worker 执行 git commit 后工作区变干净仍 → exit 2', () => {
+test('HEAD 与暂存区变更检测：git commit 或 git add 均 → exit 2', () => {
   const cwd = makeRepo({ ignoreJobs: true });
   newTask(cwd, 'T01-x', 'explore');
   write(cwd, 'src/a.ts', 'committed\n');
@@ -172,6 +172,14 @@ test('HEAD 变更检测：Worker 执行 git commit 后工作区变干净仍 → 
   const r = ctl(cwd, 'verify', J, 'T01-x');
   assert.equal(r.status, 2);
   assert.match(r.stderr, /HEAD/);
+
+  // 已脏文件被 Worker 执行 git add（仅改变 index 状态）也必须被检出
+  write(cwd, 'src/b.ts', 'dirty-before\n');
+  newTask(cwd, 'T02-x', 'explore');
+  sh('git', ['add', 'src/b.ts'], cwd);
+  output(cwd, 'T02-x');
+  summary(cwd, 'T02-x', 'STATUS: DONE\n');
+  assert.equal(ctl(cwd, 'verify', J, 'T02-x').status, 2);
 });
 
 test('no-git：不检查越权，明确标注 DEGRADED', () => {
@@ -213,6 +221,11 @@ test('check-brief 与 verify：锁定字段对照 task.json（成组篡改 profi
   assert.equal(ctl(cwd, 'check-brief', J, 'T02-r').status, 4);
   setField(cwd, 'T02-r', '参考输入', '.jobs/j/tasks/T01-e/tmp/changed.txt');
 
+  // 仅将 review 的槽位改为 primary → check-brief exit 4
+  setField(cwd, 'T02-r', '槽位', 'primary');
+  assert.equal(ctl(cwd, 'check-brief', J, 'T02-r').status, 4);
+  setField(cwd, 'T02-r', '槽位', 'peer');
+
   // 将 review 成组篡改为另一组合法的 exec + scoped-write + inherit + primary
   setField(cwd, 'T02-r', '协议态', 'exec');
   setField(cwd, 'T02-r', '权限', 'scoped-write');
@@ -238,15 +251,23 @@ test('task-init：拒绝非法 Task ID，且默认禁止覆盖已存在 Task 的
   assert.equal(fs.readFileSync(snapPath, 'utf8'), snapBefore);
 });
 
-test('返工链：--rework-of 计深度，达上限 exit 5；status 输出 rework', () => {
+test('返工链：禁止同父分叉断链，连续链达上限 exit 5；status 列出 BLOCKED 待处理', () => {
   const cwd = makeRepo();
   newTask(cwd, 'T01-d', 'design');
   assert.equal(ctl(cwd, 'task-init', J, 'T02-d', '--profile', 'design', '--rework-of', 'T01').status, 0);
+  // 重复指向 T01 形成断链分叉 → 拒绝创建
+  assert.notEqual(ctl(cwd, 'task-init', J, 'T03-fork', '--profile', 'design', '--rework-of', 'T01').status, 0);
+  assert.ok(!fs.existsSync(path.join(cwd, J, 'tasks/T03-fork')));
+
   assert.equal(ctl(cwd, 'task-init', J, 'T03-d', '--profile', 'design', '--rework-of', 'T02').status, 0);
   const fuse = ctl(cwd, 'task-init', J, 'T04-d', '--profile', 'design', '--rework-of', 'T03');
   assert.equal(fuse.status, 5);
   assert.ok(!fs.existsSync(path.join(cwd, J, 'tasks/T04-d')));
-  assert.match(ctl(cwd, 'status', J).stdout, /T03-d: design .*rework=2/);
+
+  summary(cwd, 'T03-d', 'STATUS: BLOCKED(需确认)\n结论: 等待确认\n');
+  const st = ctl(cwd, 'status', J).stdout;
+  assert.match(st, /T03-d: design BLOCKED\(需确认\).*rework=2/);
+  assert.match(st, /未完成\/待处理:.*T03-d/);
 });
 
 test('resume：第 3 次接续熔断 exit 5，且不误报 run.log 越权', () => {

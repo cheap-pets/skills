@@ -175,6 +175,9 @@ function checkLockedFields(brief, taskMeta) {
   if (parseField(brief, '隔离模式') !== taskMeta.isolation) {
     errs.push(`隔离模式必须为 ${taskMeta.isolation}（锁定字段，不得改动）`);
   }
+  if (taskMeta.slot && parseField(brief, '槽位') !== taskMeta.slot) {
+    errs.push(`槽位必须为 ${taskMeta.slot}（锁定字段，不得改动）`);
+  }
   const expectedRework = taskMeta.reworkOf || '无';
   if (parseField(brief, '返工自') !== expectedRework) {
     errs.push(`返工自必须为 ${expectedRework}（锁定字段，不得改动）`);
@@ -187,6 +190,23 @@ function findTaskDir(tasksDir, idOrSlug) {
   const id = (idOrSlug.match(/^T\d+/) || [''])[0];
   const hit = fs.readdirSync(tasksDir).find((d) => d === idOrSlug || (id && d.startsWith(id + '-')));
   return hit ? path.join(tasksDir, hit) : null;
+}
+
+function findReworkChild(tasksDir, parentId, excludeSlug = '') {
+  if (!fs.existsSync(tasksDir)) return null;
+  for (const d of fs.readdirSync(tasksDir).sort()) {
+    if (d === excludeSlug) continue;
+    const tDir = path.join(tasksDir, d);
+    if (!fs.statSync(tDir).isDirectory()) continue;
+    const meta = readTaskMeta(tDir);
+    let pId = meta && meta.reworkOf ? meta.reworkOf : '';
+    if (!pId) {
+      const bp = path.join(tDir, 'brief.md');
+      if (fs.existsSync(bp)) pId = (parseField(fs.readFileSync(bp, 'utf8'), '返工自').match(/T\d+/) || [''])[0];
+    }
+    if (pId === parentId) return d;
+  }
+  return null;
 }
 
 function reworkDepth(tasksDir, taskDir, seen = new Set()) {
@@ -330,8 +350,12 @@ function cmdTaskInit(args) {
   if (reworkOf) {
     const parentDir = findTaskDir(tasksDir, reworkOf);
     if (!parentDir) die(`--rework-of 指向的 Task 不存在: ${reworkOf}`);
-    const depth = reworkDepth(tasksDir, parentDir);
     parentId = (path.basename(parentDir).match(/^T\d+/) || [reworkOf])[0];
+    const existingChild = findReworkChild(tasksDir, parentId, force ? taskSlug : '');
+    if (existingChild) {
+      die(`${parentId} 已有返工子任务 ${existingChild}；--rework-of 必须指向返工链末端最新同类产出 Task，避免断链绕过熔断`);
+    }
+    const depth = reworkDepth(tasksDir, parentDir);
     if (depth >= REWORK_MAX) {
       appendLog(absJob, 'REWORK_FUSE', `${taskSlug} parent=${parentId} depth=${depth}`);
       console.error(`[jobs-ctl] FUSE: ${parentId} 已返工 ${depth} 轮，达到上限 ${REWORK_MAX}。停止自动返工，按 references/escalation.md 升级用户（追加 / 接受当前结果 / 终止）。`);
@@ -600,13 +624,14 @@ function cmdStatus(args) {
     const prog = readStatusFile(path.join(tDir, 'progress.md'));
     const src = sum ? 'summary.md' : prog ? 'progress.md' : 'none';
     const cur = sum || prog;
+    const rawStatus = cur && cur.status ? cur.status : 'UNKNOWN';
     const status = cur && cur.status ? `${cur.status}${cur.type ? '(' + cur.type + ')' : ''}` : 'UNKNOWN';
     const resume = readCount(path.join(tDir, 'tmp', 'resume.count'));
     const prof = (meta && meta.profile) || parseField(brief, '协议态') || '?';
     console.log(`  - ${d}: ${prof} ${status} | VERDICT=${sum && sum.verdict ? sum.verdict : '-'} | rework=${reworkDepth(tasksDir, tDir)} | resume=${resume} (from ${src})`);
-    if (!sum || ['RUNNING', 'PARTIAL', 'UNKNOWN'].includes(status)) open.push(d);
+    if (!sum || ['RUNNING', 'PARTIAL', 'BLOCKED', 'UNKNOWN'].includes(rawStatus)) open.push(d);
   }
-  if (open.length) console.log(`未完成/待接续: ${open.join(', ')}`);
+  if (open.length) console.log(`未完成/待处理: ${open.join(', ')}`);
 }
 
 function cmdLint() {

@@ -30,7 +30,7 @@ disable-model-invocation: true
 | `review` | readonly | **blind** | **`peer`**（全新实例） | `output.md`（问题清单）+ `VERDICT: PASS｜REJECT` |
 
 - **锁定字段**：`task-init` 将 `协议态`、`权限`、`隔离模式`、`槽位`、`返工自` 写入 `brief.md` 与 `tmp/task.json`，`check-brief` 与 `verify` 均以 `tmp/task.json` 为基准拦截篡改。专业能力通过 `role_ref` 按需注入。
-- **槽位选择优先级**：用户显式指定 > 当前预设工作流阶段槽位 > Job 级默认槽位（若初始化时显式改过）> 上表协议态默认（`review` 始终固定为 `peer` 新实例）。
+- **槽位选择优先级**：用户对当前 Task 的显式指定 > 当前预设工作流阶段槽位 > Job 级默认槽位（仅作 `explore / exec` 回退，不得覆盖 `design=primary` 与 `review=peer`）> 上表协议态默认（`review` 始终固定为 `peer` 新实例）。
 
 ## 2. 预设流程
 
@@ -60,7 +60,7 @@ disable-model-invocation: true
 - 恢复旧 Job：`jobs-ctl.mjs status <job_dir>`；有未完成任务则询问是否接续，不重读历史已完成任务全文。
 
 ### Step 2：创建并派发 Task
-1. `jobs-ctl.mjs task-init <job_dir> <Txx-slug> --profile <explore|design|exec|review> [--slot <primary|executor|peer>] [--rework-of <Txx>] [--parallel]`。返工任务必须带 `--rework-of`（计数与熔断由脚本负责）；已存在 Task 不得重复 `task-init`。
+1. `jobs-ctl.mjs task-init <job_dir> <Txx-slug> --profile <explore|design|exec|review> [--slot <primary|executor|peer>] [--rework-of <Txx>] [--parallel]`。返工任务必须带 `--rework-of <最新同类产出 Task>` 形成连续链（脚本校验连续性并负责计数熔断）；已存在 Task 不得重复 `task-init`。
 2. 补全 `brief.md`：`目标`、`完成判据`、`参考输入`（由调度者从 `INDEX.md` 筛选少量真正相关的 `knowledge/` 路径填入，`blind` 任务不附全局知识）；`exec` 的 `范围` 只写路径，来源只能是用户点名、`knowledge/`、探索结果或 design 的 `建议范围`，**不写全仓**。同步更新 `INDEX.md`。
 3. `jobs-ctl.mjs check-brief <job_dir> <Txx-slug>`，检查通过后脚本会刷新最终 `snap-pre.json`；exit 4 则按提示修正后再派发。
 4. 用下方派发块派发。优先 `jobs-primary` / `jobs-peer` / `jobs-executor`；未安装则退回通用子智能体，并注入 `<skill_dir>/protocol/worker.md` 路径。

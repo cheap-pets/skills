@@ -12,9 +12,9 @@
 
 ## 3. 盲审与返工闭环
 - 审查/验收必须是 `review`（blind + `peer` 全新实例）。`brief` 只传：原始需求或规格、待审产物路径（design 的 `output.md`；exec 的 `tmp/changed.txt` 与原始需求）。**严禁**传任何 `summary.md` / `progress.md` / 执行者自检及未列入的全局知识——`check-brief` 会拦截。
-- **返工口径（全文唯一）**：一次返工 = 一个带 `--rework-of <被打回的产出 Task>` 的新 Task；最多 **2 次返工**，即 `产出 → review → 返工1 → review → 返工2 → review`，第 3 次 `REJECT` 后不再创建返工（`task-init` 返回 exit 5），按 `escalation.md` §2 升级。无产出 Task 可指（如 `plan-review` 首次修订）时，`--rework-of` 指向触发它的 `review` Task。
+- **返工口径（全文唯一）**：一次返工 = 一个带 `--rework-of <本轮被打回的最新同类产出 Task>` 的新 Task，必须形成连续父链（如 `T01 → T03(--rework-of T01) → T05(--rework-of T03)`），严禁重复指向最初 Task（脚本会拦截同父分叉）；`design` 与 `exec` 各自维护独立返工链。最多 **2 次返工**，第 3 次 `REJECT` 后不再创建返工（`task-init` 返回 exit 5），按 `escalation.md` §2 升级。无产出 Task 可指（如 `plan-review` 首次修订）时，`--rework-of` 指向触发它的 `review` Task。
 - 流转：`PASS` → 下一阶段；`REJECT` → 新建返工 Task（`exec` 或 `design`），「参考输入」填该 `review` 的 `output.md`；完成后派**新的** `review` 实例。
-- **设计受阻回路**：`exec` 返回 `BLOCKED(设计缺口|前提不成立)` → 新建 `design` 返工 Task（`--rework-of` 原 design，参考输入含该 exec 的 `summary.md`），计入同一返工上限；修订后重新盲审、重新人工确认，再派 `exec` 返工。
+- **设计受阻回路**：`exec` 返回 `BLOCKED(设计缺口|前提不成立)` → 新建 `design` 返工 Task（`--rework-of` 最新 design Task，参考输入含该 exec 的 `summary.md`），计入设计返工链上限；修订后重新盲审、重新人工确认，再派 `exec` 返工（`--rework-of` 最新 exec Task）。
 
 ## 4. 速查
 

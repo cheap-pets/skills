@@ -11,7 +11,7 @@
 | 阶段 | 协议态（默认槽位） | 读 | 写 | 返回/事件 -> 下一步 | 计数与上限 | 耗尽去向 |
 |---|---|---|---|---|---|---|
 | `S1` 按图执行 | `exec` (`primary`) | 定稿方案 + 声明 `范围` | 范围内文件 + `T01/summary.md` | `verify` exit 0 & `DONE` -> `S2`；exit 2 / `BLOCKED` -> 停点 | `resume <= 2` | 停点汇报 |
-| `S2` 独立验收 | `review` (`peer`, `blind`) | 定稿方案/判据 + `T01/tmp/changed.txt` | `T02/output.md`, `VERDICT` | `PASS` -> 结束；`REJECT` -> `S1`（exec 返工 `--rework-of T01`，参考输入 `T02/output.md`） | 执行链 `返工 <= 2` | 停点升级 |
+| `S2` 独立验收 | `review` (`peer`, `blind`) | 定稿方案/判据 + 最新 exec 的 `tmp/changed.txt` | `T02/output.md`, `VERDICT` | `PASS` -> 结束；`REJECT` -> `S1`（exec 返工，`--rework-of` 本轮被打回的最新 exec Task，参考输入本轮 review 的 `output.md`） | 执行链 `返工 <= 2` | 停点升级 |
 
 ## 检查点与特殊规则
 - `S2` 不得获得 `T01/summary.md`，由验收员独立运行验证命令。
