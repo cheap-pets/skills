@@ -14,7 +14,7 @@
 | `S2` 汇合裁决 | `design` (`primary`) | `T01..TN/output.md` 路径列表 | `T_join/output.md`（综合结论） | `DONE` -> 结束 | `resume <= 2` | 停点汇报 |
 
 ## 检查点与特殊规则
-- `S1` 必须为每个 Task 传入 `--parallel`（可选 `--batch <id>`），并通过 `check-brief <job_dir> <T01> ... <TN>` 联合封存后再于同一条消息并发派发，全部附 `并行`（只允许新建知识文件）；全部返回后运行 `verify <job_dir> --batch <id>`（或逐个 `verify`）统一验收。
+- `S1` 必须为每个 Task 传入 `--parallel --batch <id>`，全部初始化完成后一次执行 `check-brief <job_dir> <T01> ... <TN>` 联合封存，再于同一条消息并发派发并附 `并行`（不写 `knowledge/`，发现写入各自 `output.md`，由 `S2` 汇合统一沉淀）；全部返回后运行 `verify <job_dir> --batch <id>` 统一验收。若部分失败需接续，须先确认本轮所有成员均已返回再执行 `resume`。
 - **协议态选用**：开放式多视角调研、方案探索与观点收集使用 `explore`；已有明确待审标的与核验标准、需给出 `PASS / REJECT` 结论的多维独立审查才使用 `review`。
 
 ## 结束

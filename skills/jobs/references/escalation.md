@@ -4,7 +4,7 @@
 
 ## 1. 接续与重派
 - **触发**：返回 `PARTIAL`；`verify` exit 3（无 `summary.md` / `DONE` 缺非空 `output.md` / 格式不合规）；恢复旧 Job 见 `RUNNING` 任务。
-- **步骤**：① 先 `verify`（中断的 exec 可能已越权，exit 2 则走 §2）；② `jobs-ctl.mjs resume <job_dir> <Txx-slug>`（计数存于 `.control/<Txx-slug>/resume.count`，第 3 次 exit 5 熔断）；③ 派发**全新实例**，沿用原 Task 目录与已封存控制记录，**不重跑 `task-init` 或 `check-brief`**，追加约束写 `接续`。
+- **步骤**：① 先 `verify`（中断的 exec 可能已越权，exit 2 则走 §2；并行批次须待本轮所有成员均已返回后再做接续）；② `jobs-ctl.mjs resume <job_dir> <Txx-slug>`（计数存于 `.control/<Txx-slug>/resume.count`，并行批次自动同步至同批所有已封存成员快照，第 3 次 exit 5 熔断）；③ 派发**全新实例**，沿用原 Task 目录与已封存控制记录，**不重跑 `task-init` 或 `check-brief`**，追加约束写 `接续`。
 - **格式不合规 / 调用失败**：先重派一次并指出问题；仍失败则停下汇报，调度者严禁代做。模型限流/过载不计入重派，稍后重试并告知用户。
 
 ## 2. 不可跳过的硬停点（暂停并呈报现状与选项；同一时点的问题合并为一次提问）

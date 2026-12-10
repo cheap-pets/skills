@@ -31,7 +31,7 @@ disable-model-invocation: true
 
 - **控制面隔离与封存**：`task-init` 在 `.control/<Txx-slug>/` 写入不可变控制记录；`check-brief` 通过后一次性封存 `brief.md` 哈希、`范围`、锁定字段与最终 `snap-pre.json`。`verify` 实行 fail-closed：控制记录缺失、未封存或被篡改直接判定失败（exit 2），绝不回退到可写 `brief.md` 推导权限。
 - **外部角色（`role_ref`）**：仅在任务需要专门方法论时传入单个明确的 `role_ref` 路径，不把多份大型 Skill 全文拼入派发参数。
-- **槽位选择优先级**：用户对当前 Task 的显式指定 > 当前预设工作流阶段槽位 > Job 级默认槽位（仅作 `explore / exec` 回退，不得覆盖 `design=primary` 与 `review=peer`）> 上表协议态默认（`review` 始终固定为 `peer` 新实例）。
+- **槽位选择优先级**：用户对当前 Task 的显式指定 > 当前预设工作流阶段槽位 > 上表协议态默认（`review` 始终固定为 `peer` 新实例）。由调度者按此优先级通过 `--slot` 传入 `task-init`。
 
 ## 2. 预设流程
 
@@ -46,7 +46,7 @@ disable-model-invocation: true
 
 ## 3. 协议文档（`.jobs/<YYYYMMDD>-<slug>/`）
 
-- `INDEX.md` [调度者写]：协议路径、预设、git 基线、默认槽位、任务表（每 Task 一行，含 `返工自`）、知识索引（仅主题、一句话摘要与路径）。
+- `INDEX.md` [调度者写]：协议路径、预设、git 基线、任务表（每 Task 一行，含 `返工自`）、知识索引（仅主题、一句话摘要与路径）。
 - `decisions.md` [调度者写]：人工确认、范围变更、关键取舍。
 - `ignore.txt` [调度者写]：越权校验忽略项（仅用于测试/构建产生的未跟踪产物前缀或 `*.ext`）。
 - `.control/` [脚本维护，Worker 严禁读写]：`<Txx-slug>/`（`task.json`、`snap-pre.json`、`snap.sha256`、`resume.count`）与并行批次记录 `batches/<batch>.json`。
@@ -64,7 +64,7 @@ disable-model-invocation: true
 ### Step 2：创建并派发 Task
 1. `jobs-ctl.mjs task-init <job_dir> <Txx-slug> --profile <explore|design|exec|review> [--slot <primary|executor|peer>] [--rework-of <Txx>] [--parallel [--batch <id>]]`。返工任务必须带 `--rework-of <最新同类产出 Task>` 形成连续链（脚本校验连续性并负责计数熔断）；已存在 Task 严禁重复 `task-init`。
 2. 补全 `brief.md`：`目标`、`完成判据`、`参考输入`（由调度者从 `INDEX.md` 筛选少量真正相关的 `knowledge/` 路径填入，`blind` 任务不附全局知识）；`exec` 的 `范围` 只写路径，来源只能是用户点名、`knowledge/`、探索结果或最新 design 的 `建议范围`，**不写全仓**。同步更新 `INDEX.md`。
-3. `jobs-ctl.mjs check-brief <job_dir> <Txx-slug> [Tyy-slug ...]`（并行批次可一次联合封存，确保所有成员共享同一基线快照），检查通过后脚本一次性封存 `brief.md`、`范围` 与最终 `snap-pre.json`（已封存任务禁止重复 `check-brief`）；exit 4 则按提示修正后再派发。
+3. `jobs-ctl.mjs check-brief <job_dir> <Txx-slug> [Tyy-slug ...]`（并行批次**必须**在全部成员初始化完成后一次联合封存，确保共享完全一致的基线快照），检查通过后脚本一次性封存 `brief.md`、`范围`（禁止与 `.git/`、`node_modules/`、`.jobs/` 相交）与最终 `snap-pre.json`（已封存任务禁止重复 `check-brief`）；exit 4 则按提示修正后再派发。
 4. 用下方派发块派发。优先 `jobs-primary` / `jobs-peer` / `jobs-executor`；未安装则退回通用子智能体，并注入 `<skill_dir>/protocol/worker.md` 路径。
 5. **并行**：仅限互不依赖的只读任务（`explore` / `review` / `design`），`task-init` 加 `--parallel`（多批时可指定 `--batch <id>`），并用 `check-brief <job_dir> <T01> <T02> ...` 联合封存后在同一条消息派发并注明 `并行`。`exec` 永不并行。
 
@@ -73,7 +73,7 @@ disable-model-invocation: true
 
 | exit | 含义 | 动作 |
 |---|---|---|
-| 0 | 通过（输出含 STATUS / VERDICT；`DEGRADED` = 无 git，未做越权检查，向用户告知一次） | 更新 `INDEX.md`，输出一行：`Txx <STATUS>：<结论>（新增知识 N）` |
+| 0 | 通过（输出含 STATUS / VERDICT；`DEGRADED` = 无 git，未做工作区与完整控制面防篡改检查，高风险 exec 须用 Git 或沙箱，向用户告知一次） | 更新 `INDEX.md`，输出一行：`Txx <STATUS>：<结论>（新增知识 N）` |
 | 2 | 越权（工作区/`.jobs/`/`.control/` 越权、HEAD/分支变更、未封存或 `brief.md` 被篡改） | 不采信；**严禁自行 `git checkout`**；按 `escalation.md` §2 |
 | 3 | 结果缺失或不合规（无 `summary.md`、`DONE` 缺非空 `output.md`、无 `VERDICT`、`BLOCKED` 缺类型） | 视为中断，按 `escalation.md` §1 接续 |
 | 4 | brief 不合规或重复封存（`check-brief`） | 修正 brief |

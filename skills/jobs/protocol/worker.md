@@ -35,7 +35,7 @@
   ```
 - **review 判定**：每条判据附实测证据（命令与退出码、文件路径/符号定位）；无证据或环境起不来一律 `UNVERIFIED`，不得判 `PASS`；存在 Blocker / Major / `UNVERIFIED` → `REJECT`。仅因环境原因无法验证 → `STATUS: BLOCKED(需确认)`，结论注明「环境阻塞，未确认缺陷」。
 - **`接续`**：读 `progress.md`、既有 `summary.md`、`tmp/changed.txt`（若有）并核对 `git status`，从断点继续；已有半成品先审查再用，不推倒重来。
-- **`并行`**：只操作本 Task 目录与**新建**知识文件，严禁改既有 `knowledge/` 文件。
+- **`并行`**：只写本 Task 的 `output.md` / `summary.md` / `progress.md` / `tmp/`，**不写 `knowledge/`**（发现统一写入 `output.md`，批次汇合后再由单一任务沉淀知识，避免同名文件竞争）。
 
 ## 4. 回传（严格 ≤5 行，禁止贴代码、日志、长分析）
 
