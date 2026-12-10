@@ -33,6 +33,7 @@ npx skills add git@github.com:cheap-pets/skills.git --skill dev-pipeline
 | [code-restruct](./skills/code-restruct) | 2026-11-18 |
 | [just-enough](./skills/just-enough) | 2026-11-19 |
 | [outsource](./skills/outsource) | 2026-11-25 |
+| [jobs](./skills/jobs) | 2026-12-10 |
 
 
 
@@ -143,3 +144,39 @@ node skills/dev-pipeline/scripts/pipeline-ctl.mjs install --target <宿主的 su
 - 主会话保持克制：调度者不读源码、设计文档与配置，输入经 brief 路径传递，不进主会话上下文。
 - 沿用 dev-pipeline 的 `pipeline-{primary,peer,executor}` 槽位子智能体；git 快照越权核对，改动必须落在 brief 范围内。
 - 需要设计评审、独立验证门禁、跨模块重构或公共接口变更时，建议改用 dev-pipeline（可并用）。
+
+
+
+### jobs
+
+领域可扩展的子智能体调度协议层——dev-pipeline 与 outsource 的合并重构。激活后主智能体只做调度（拆解、派发、门禁、流转），不亲自探索、设计、改代码或跑验证。
+
+适用：一次对话装不下的多阶段协作任务；主要面向软件研发，也可通过 `role_ref` 扩展到其他文件型工作。
+触发：仅手动激活（用户点名 jobs / 子智能体调度）；未点名不启用。
+
+- 4 协议态（`explore` / `design` / `exec` / `review`）+ 精简默认基线，不绑定领域；行业方法论经 `role_ref` 外部注入。
+- 调度者零直改、零拷贝交接（只看 ≤5 行回传 + 门禁输出）；Worker 0 轮启动开销（协议烘焙进槽位、brief 内联派发）。
+- `jobs-ctl.mjs` 门禁：brief 一次性封存、快照差集越权检测（fail-closed）、返工 / 接续熔断；与 dev-pipeline / outsource 运行时互斥。
+- 产物沉淀在 `.jobs/`：任务简报、进度、总结与跨任务可复用知识，中断可接续。
+
+**安装子智能体**——3 个槽位子智能体需安装到宿主的 subagents 定义目录（`install` 会把 Worker 协议烘焙进槽位）：
+
+- 来源：`skills/jobs/slots/`（`jobs-primary` / `jobs-peer` / `jobs-executor`）
+- 安装命令（agent 执行，供参考）：
+
+```bash
+node skills/jobs/scripts/jobs-ctl.mjs install --target <宿主的 subagents 定义目录>
+```
+
+- 安装后，在 agent 对话中输入：
+
+> 按 jobs skill 中的描述，创建 jobs 槽位子智能体。若存在 pipeline-* 子智能体，直接同步创建对应的 jobs-*，复制其模型配置。
+
+预设工作流：
+
+- **full-cycle**：跨模块 / 高风险全周期——探索 → 设计 → 盲审 → 人工确认 → 执行 → 独立验收。
+- **plan-review**：已有方案，只做独立盲审（按需修订回路）。
+- **exec-verify**：已有定稿方案——按图执行 → 独立验收。
+- **diagnose-fix**：复杂缺陷——只读定位 → 限权修复 → 独立复验。
+- **council**：多视角并行评估 → 汇合裁决。
+- 单点 / 自由组合：也可只派单个 Task，或按组合原语自由拼装。
