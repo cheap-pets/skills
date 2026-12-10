@@ -172,7 +172,9 @@ test('多并行 Task：各自写交付物与 run.log 追加不互报越权；跨
   summary(cwd, 'T02-p', 'STATUS: DONE\n');
   write(cwd, `${J}/knowledge/new2.md`, 'k2\n');
 
-  // T01 先 verify（会追加 run.log），随后 T02 verify 也应通过
+  // 批级验权（--batch 与多参数形式）及任意顺序单任务 verify 均应通过，不受 run.log 追加影响
+  assert.equal(ctl(cwd, 'verify', J, '--batch', 'b1').status, 0);
+  assert.equal(ctl(cwd, 'verify', J, 'T01-p', 'T02-p').status, 0);
   assert.equal(ctl(cwd, 'verify', J, 'T01-p').status, 0);
   assert.equal(ctl(cwd, 'verify', J, 'T02-p').status, 0);
 
@@ -188,10 +190,11 @@ test('多并行 Task：各自写交付物与 run.log 追加不互报越权；跨
   assert.equal(ctl(cwd, 'verify', J, 'T01-p').status, 2);
   fs.writeFileSync(t02Brief, origT02Brief);
 
-  // T01 修改兄弟任务 T02 的控制记录 task.json → verify T01 必须失败（exit 2）
+  // T01 修改兄弟任务 T02 的控制记录 task.json → 单任务与批级 verify 均必须失败（exit 2）
   const t02Ctrl = path.join(cwd, J, '.control/T02-p/task.json');
   fs.appendFileSync(t02Ctrl, '\n');
   assert.equal(ctl(cwd, 'verify', J, 'T01-p').status, 2);
+  assert.equal(ctl(cwd, 'verify', J, '--batch', 'b1').status, 2);
 });
 
 test('review(readonly)：开工前已脏的中文文件被二次修改 → exit 2', () => {

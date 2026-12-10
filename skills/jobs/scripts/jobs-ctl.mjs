@@ -34,6 +34,7 @@ function appendLog(jobDir, event, detail = '') {
 }
 
 const getControlDir = (absJob, taskSlug) => path.join(absJob, '.control', taskSlug);
+const getBatchFile = (absJob, batch) => path.join(absJob, '.control', 'batches', `${batch}.json`);
 
 function sha256File(absPath) {
   try {
@@ -602,19 +603,33 @@ function cmdCheckBrief(args) {
     appendLog(absJob, 'CHECK_BRIEF_SEAL', item.taskSlug);
   }
 
+  // 若包含并行任务，写入或更新批级控制记录 .control/batches/<batch>.json
+  const touchedBatches = new Set(validated.filter((v) => v.taskMeta.parallel && v.taskMeta.batch).map((v) => v.taskMeta.batch));
+  for (const batch of touchedBatches) {
+    const bf = getBatchFile(absJob, batch);
+    fs.mkdirSync(path.dirname(bf), { recursive: true });
+    let prevTasks = [];
+    if (fs.existsSync(bf)) {
+      try { prevTasks = JSON.parse(fs.readFileSync(bf, 'utf8')).tasks || []; } catch {}
+    }
+    const members = Array.from(new Set([...prevTasks, ...validated.filter((v) => v.taskMeta.batch === batch).map((v) => v.taskSlug)])).sort();
+    fs.writeFileSync(bf, JSON.stringify({ batch, tasks: members, sealedAt: nowISO() }, null, 2), 'utf8');
+  }
+
   const sharedSnap = captureSnapshot();
   for (const item of validated) {
     writeSealedSnapshot(item.ctrlDir, sharedSnap);
   }
 
-  // 若调度者分多次对同批次并行 Task 调用 check-brief，将新封存成员的控制文件同步进已封存兄弟的快照
+  // 若调度者分多次对同批次并行 Task 调用 check-brief，将新封存成员的控制文件与批次记录同步进已封存兄弟的快照
   const sealedSet = new Set(validated.map((v) => v.taskSlug));
   for (const item of validated) {
     if (!item.taskMeta.parallel || !item.taskMeta.batch) continue;
     const newCtrlFiles = [
       path.join(item.ctrlDir, 'task.json'),
       path.join(item.ctrlDir, 'snap-pre.json'),
-      path.join(item.ctrlDir, 'snap.sha256')
+      path.join(item.ctrlDir, 'snap.sha256'),
+      getBatchFile(absJob, item.taskMeta.batch)
     ];
     for (const sib of listBatchSiblings(absJob, item.taskMeta.batch, item.taskSlug)) {
       if (sealedSet.has(sib)) continue;
@@ -628,9 +643,29 @@ function cmdCheckBrief(args) {
 
 function cmdVerify(args) {
   const syncIgnore = args.includes('--sync-ignore');
-  const pos = args.filter((a) => !a.startsWith('--'));
-  const [jobDir, taskSlug] = pos;
-  if (!jobDir || !taskSlug) die('用法: jobs-ctl.mjs verify <job_dir> <Txx-slug> [--sync-ignore]');
+  let batchArg = '';
+  const pos = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--sync-ignore') continue;
+    if (args[i] === '--batch' && args[i + 1]) batchArg = args[++i];
+    else pos.push(args[i]);
+  }
+  const jobDir = pos[0];
+  let slugs = pos.slice(1);
+  if (!jobDir || (!slugs.length && !batchArg)) {
+    die('用法: jobs-ctl.mjs verify <job_dir> <Txx-slug> [Tyy-slug ...] [--sync-ignore] | verify <job_dir> --batch <id> [--sync-ignore]');
+  }
+  const absJobBatch = path.resolve(jobDir);
+  if (batchArg) {
+    const bf = getBatchFile(absJobBatch, batchArg);
+    if (!fs.existsSync(bf)) die(`批次控制记录不存在: ${bf}`, 2);
+    let rec;
+    try { rec = JSON.parse(fs.readFileSync(bf, 'utf8')); } catch { die(`批次控制记录损坏: ${bf}`, 2); }
+    if (!Array.isArray(rec.tasks) || rec.tasks.length === 0) die(`批次无成员任务: ${batchArg}`, 2);
+    slugs = rec.tasks;
+  }
+  if (slugs.length > 1) return cmdVerifyBatch(absJobBatch, slugs, syncIgnore);
+  const taskSlug = slugs[0];
   const absJob = path.resolve(jobDir);
   const taskDir = path.join(absJob, 'tasks', taskSlug);
   const ctrlDir = getControlDir(absJob, taskSlug);
@@ -775,6 +810,142 @@ function cmdVerify(args) {
 
   appendLog(absJob, 'VERIFY_PASS', `${taskSlug} status=${statusText} changed=${changed.length}`);
   console.log(`[jobs-ctl] VERIFY PASS: ${taskSlug} | ${profile} | 变更=${changed.length} | STATUS=${statusText} | VERDICT=${verdictText}${changed.length ? ' | 清单=tmp/changed.txt' : ''}`);
+}
+
+function cmdVerifyBatch(absJob, taskSlugs, syncIgnore) {
+  const controlViolations = [];
+  const items = [];
+  let commonBatch = '';
+
+  for (const taskSlug of taskSlugs) {
+    const taskDir = path.join(absJob, 'tasks', taskSlug);
+    const ctrlDir = getControlDir(absJob, taskSlug);
+    const briefPath = path.join(taskDir, 'brief.md');
+    const snapPrePath = path.join(ctrlDir, 'snap-pre.json');
+    const snapSealPath = path.join(ctrlDir, 'snap.sha256');
+    const taskMeta = readTaskMeta(absJob, taskSlug);
+
+    if (!taskMeta) { controlViolations.push(`${taskSlug}: 控制记录缺失或损坏`); continue; }
+    if (!taskMeta.sealed || !taskMeta.briefHash) controlViolations.push(`${taskSlug}: 尚未通过 check-brief 封存`);
+    if (!taskMeta.parallel) controlViolations.push(`${taskSlug}: 非 --parallel 并行任务，禁止批级验权`);
+    if (!commonBatch) commonBatch = taskMeta.batch || '';
+    else if (taskMeta.batch !== commonBatch) controlViolations.push(`${taskSlug}: 不属于同一并行批次 (${commonBatch})`);
+
+    if (!fs.existsSync(briefPath)) controlViolations.push(`${taskSlug}: 缺少 brief.md`);
+    else if (taskMeta.sealed) {
+      if (sha256File(briefPath) !== taskMeta.briefHash) controlViolations.push(`${taskSlug}: brief.md 封存后被篡改`);
+      checkLockedFields(fs.readFileSync(briefPath, 'utf8'), taskMeta).forEach((e) => controlViolations.push(`${taskSlug}: ${e}`));
+    }
+
+    let snapPre = null;
+    if (!fs.existsSync(snapPrePath) || !fs.existsSync(snapSealPath)) {
+      controlViolations.push(`${taskSlug}: 派发前快照或校验文件缺失`);
+    } else {
+      const expectedSeal = fs.readFileSync(snapSealPath, 'utf8').trim();
+      if (!expectedSeal || sha256File(snapPrePath) !== expectedSeal) {
+        controlViolations.push(`${taskSlug}: snap-pre.json 校验哈希不匹配`);
+      } else {
+        try { snapPre = JSON.parse(fs.readFileSync(snapPrePath, 'utf8')); } catch { controlViolations.push(`${taskSlug}: snap-pre.json 解析失败`); }
+      }
+    }
+    items.push({ taskSlug, taskDir, ctrlDir, taskMeta, snapPre, snapPrePath, snapSealPath });
+  }
+
+  if (controlViolations.length) {
+    appendLog(absJob, 'VERIFY_BATCH_FAIL', `${taskSlugs.join(',')} control=${controlViolations.length}`);
+    console.error('[jobs-ctl] VERIFY-BATCH FAIL (fail-closed): 门禁控制记录异常或被篡改！');
+    controlViolations.forEach((v) => console.error(`  - [控制面] ${v}`));
+    process.exit(2);
+  }
+
+  // 1) 逐个校验产物完整性（summary.md / output.md / VERDICT）
+  const problems = [];
+  const summaryLines = [];
+  for (const it of items) {
+    const sum = readStatusFile(path.join(it.taskDir, 'summary.md'));
+    const profile = it.taskMeta.profile;
+    if (!sum) problems.push(`${it.taskSlug}: summary.md 缺失`);
+    else {
+      if (!sum.status || sum.status === 'RUNNING') problems.push(`${it.taskSlug}: summary.md 缺少合法 STATUS`);
+      if (sum.status === 'BLOCKED' && !sum.type) problems.push(`${it.taskSlug}: BLOCKED 必须带类型`);
+      if (profile === 'review' && sum.status === 'DONE' && !sum.verdict) problems.push(`${it.taskSlug}: review 缺少 VERDICT`);
+      if (sum.status === 'DONE' && ['explore', 'design', 'review'].includes(profile)) {
+        const outP = path.join(it.taskDir, 'output.md');
+        if (!fs.existsSync(outP) || !fs.readFileSync(outP, 'utf8').trim()) {
+          problems.push(`${it.taskSlug}: ${profile} STATUS=DONE 时必须产出非空 output.md`);
+        }
+      }
+    }
+    const st = sum && sum.status ? `${sum.status}${sum.type ? '(' + sum.type + ')' : ''}` : 'UNKNOWN';
+    const vd = sum && sum.verdict ? sum.verdict : '-';
+    summaryLines.push(`${it.taskSlug}=${st}${vd !== '-' ? '/' + vd : ''}`);
+  }
+
+  const baseSnap = items[0].snapPre;
+  const snapPost = captureSnapshot();
+  if (!baseSnap.hasGit || !snapPost.hasGit) {
+    appendLog(absJob, 'VERIFY_BATCH_NOGIT', summaryLines.join(' '));
+    if (problems.length) {
+      console.error('[jobs-ctl] VERIFY-BATCH RESULT-INVALID:');
+      problems.forEach((p) => console.error(`  - ${p}`));
+      process.exit(3);
+    }
+    console.log(`[jobs-ctl] VERIFY-BATCH PASS (DEGRADED: no-git): ${summaryLines.join(' | ')}`);
+    return;
+  }
+
+  const gitViolations = [];
+  if ((baseSnap.head && snapPost.head && baseSnap.head !== snapPost.head) ||
+      (baseSnap.branch && snapPost.branch && baseSnap.branch !== snapPost.branch)) {
+    gitViolations.push(`Git HEAD/分支发生非预期变更（派发前 ${baseSnap.head}@${baseSnap.branch} -> 当前 ${snapPost.head}@${snapPost.branch}）`);
+  }
+
+  const root = snapPost.root;
+  const rel = (p) => norm(path.relative(root, p));
+  if (syncIgnore) {
+    for (const it of items) syncSnapFiles(it.ctrlDir, [path.join(absJob, 'ignore.txt')]);
+  }
+  const snapPre = JSON.parse(fs.readFileSync(items[0].snapPrePath, 'utf8'));
+
+  const runLogRel = rel(path.join(absJob, 'run.log'));
+  const ignoreSnapFiles = new Set(items.flatMap((it) => [rel(it.snapPrePath), rel(it.snapSealPath)]));
+  const allowedTaskRels = items.map((it) => rel(it.taskDir));
+  const knowRel = rel(path.join(absJob, 'knowledge'));
+  const ignore = loadIgnore(absJob);
+  const violations = [];
+
+  for (const k of new Set([...Object.keys(snapPre.files), ...Object.keys(snapPost.files)])) {
+    if (k === runLogRel || ignoreSnapFiles.has(k)) continue;
+    const preVal = snapPre.files[k];
+    const postVal = snapPost.files[k];
+    if (preVal === postVal) continue;
+    if (allowedTaskRels.some((tRel) => isAllowedTaskWrite(k, tRel))) continue;
+    if (isUnderAllowedScope(k, [knowRel]) && preVal === undefined) continue;
+    if (matchesIgnore(k, ignore) && isUntrackedOrAbsent(preVal) && isUntrackedOrAbsent(postVal)) continue;
+    violations.push(k);
+  }
+  violations.sort();
+
+  if (gitViolations.length || violations.length) {
+    appendLog(absJob, 'VERIFY_BATCH_FAIL', `${taskSlugs.join(',')} violations=${gitViolations.length + violations.length}`);
+    console.error('[jobs-ctl] VERIFY-BATCH FAIL: 检测到越权或非法变更！');
+    gitViolations.forEach((v) => console.error(`  - [Git 历史] ${v}`));
+    violations.forEach((v) => {
+      const reason = isUnderAllowedScope(v, [knowRel]) ? '并行模式下禁止修改既有 knowledge/ 文件' : '并行只读批次禁止改动';
+      console.error(`  - ${v} (${reason})`);
+    });
+    if (problems.length) problems.forEach((p) => console.error(`  - 另: ${p}`));
+    process.exit(2);
+  }
+
+  if (problems.length) {
+    console.error('[jobs-ctl] VERIFY-BATCH RESULT-INVALID:');
+    problems.forEach((p) => console.error(`  - ${p}`));
+    process.exit(3);
+  }
+
+  appendLog(absJob, 'VERIFY_BATCH_PASS', summaryLines.join(' '));
+  console.log(`[jobs-ctl] VERIFY-BATCH PASS: ${summaryLines.join(' | ')}`);
 }
 
 function cmdResume(args) {

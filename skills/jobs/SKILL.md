@@ -49,7 +49,7 @@ disable-model-invocation: true
 - `INDEX.md` [调度者写]：协议路径、预设、git 基线、默认槽位、任务表（每 Task 一行，含 `返工自`）、知识索引（仅主题、一句话摘要与路径）。
 - `decisions.md` [调度者写]：人工确认、范围变更、关键取舍。
 - `ignore.txt` [调度者写]：越权校验忽略项（仅用于测试/构建产生的未跟踪产物前缀或 `*.ext`）。
-- `.control/<Txx-slug>/` [脚本维护，Worker 严禁读写]：`task.json`（锁定元数据与封存状态）、`snap-pre.json`、`snap.sha256`、`resume.count`。
+- `.control/` [脚本维护，Worker 严禁读写]：`<Txx-slug>/`（`task.json`、`snap-pre.json`、`snap.sha256`、`resume.count`）与并行批次记录 `batches/<batch>.json`。
 - `knowledge/<topic>.md` [子智能体写]：跨任务复用的项目认知，格式见 `protocol/worker.md` §5。
 - `tasks/Txx-<slug>/`：`brief.md`（≤20 行，调度者写，封存后只读）、`input.md`（可选）、`progress.md`（脚本预置）、`output.md`（交付物，子写）、`summary.md`（状态报告，子写）、`tmp/changed.txt`（脚本写）。
 - `run.log` [脚本追加]。
@@ -69,7 +69,7 @@ disable-model-invocation: true
 5. **并行**：仅限互不依赖的只读任务（`explore` / `review` / `design`），`task-init` 加 `--parallel`（多批时可指定 `--batch <id>`），并用 `check-brief <job_dir> <T01> <T02> ...` 联合封存后在同一条消息派发并注明 `并行`。`exec` 永不并行。
 
 ### Step 3：门禁与推进
-1. 返回后立即 `jobs-ctl.mjs verify <job_dir> <Txx-slug>`：
+1. 返回后立即 `jobs-ctl.mjs verify <job_dir> <Txx-slug>`（并行批次可用 `verify <job_dir> --batch <id>` 或 `verify <job_dir> <T01> <T02> ...` 统一批级验权）：
 
 | exit | 含义 | 动作 |
 |---|---|---|
