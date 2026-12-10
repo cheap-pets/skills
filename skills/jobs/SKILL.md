@@ -29,7 +29,8 @@ disable-model-invocation: true
 | `exec` | scoped-write | inherit | `primary`（机械小改用 `executor`） | 范围内的文件改动（无 `output.md`） |
 | `review` | readonly | **blind** | **`peer`**（全新实例） | `output.md`（问题清单）+ `VERDICT: PASS｜REJECT` |
 
-- **锁定字段**：`task-init` 将 `协议态`、`权限`、`隔离模式`、`槽位`、`返工自` 写入 `brief.md` 与 `tmp/task.json`，`check-brief` 与 `verify` 均以 `tmp/task.json` 为基准拦截篡改。专业能力通过 `role_ref` 按需注入。
+- **控制面隔离与封存**：`task-init` 在 `.control/<Txx-slug>/` 写入不可变控制记录；`check-brief` 通过后一次性封存 `brief.md` 哈希、`范围`、锁定字段与最终 `snap-pre.json`。`verify` 实行 fail-closed：控制记录缺失、未封存或被篡改直接判定失败（exit 2），绝不回退到可写 `brief.md` 推导权限。
+- **外部角色（`role_ref`）**：仅在任务需要专门方法论时传入单个明确的 `role_ref` 路径，不把多份大型 Skill 全文拼入派发参数。
 - **槽位选择优先级**：用户对当前 Task 的显式指定 > 当前预设工作流阶段槽位 > Job 级默认槽位（仅作 `explore / exec` 回退，不得覆盖 `design=primary` 与 `review=peer`）> 上表协议态默认（`review` 始终固定为 `peer` 新实例）。
 
 ## 2. 预设流程
@@ -48,8 +49,9 @@ disable-model-invocation: true
 - `INDEX.md` [调度者写]：协议路径、预设、git 基线、默认槽位、任务表（每 Task 一行，含 `返工自`）、知识索引（仅主题、一句话摘要与路径）。
 - `decisions.md` [调度者写]：人工确认、范围变更、关键取舍。
 - `ignore.txt` [调度者写]：越权校验忽略项（仅用于测试/构建产生的未跟踪产物前缀或 `*.ext`）。
+- `.control/<Txx-slug>/` [脚本维护，Worker 严禁读写]：`task.json`（锁定元数据与封存状态）、`snap-pre.json`、`snap.sha256`、`resume.count`。
 - `knowledge/<topic>.md` [子智能体写]：跨任务复用的项目认知，格式见 `protocol/worker.md` §5。
-- `tasks/Txx-<slug>/`：`brief.md`（≤20 行，调度者写）、`input.md`（可选）、`progress.md`（脚本预置）、`output.md`（交付物，子写）、`summary.md`（状态报告，子写）、`tmp/`（`task.json`、`snap-pre.json`、`changed.txt`、`resume.count`）。
+- `tasks/Txx-<slug>/`：`brief.md`（≤20 行，调度者写，封存后只读）、`input.md`（可选）、`progress.md`（脚本预置）、`output.md`（交付物，子写）、`summary.md`（状态报告，子写）、`tmp/changed.txt`（脚本写）。
 - `run.log` [脚本追加]。
 
 ## 4. 调度主循环
@@ -60,9 +62,9 @@ disable-model-invocation: true
 - 恢复旧 Job：`jobs-ctl.mjs status <job_dir>`；有未完成任务则询问是否接续，不重读历史已完成任务全文。
 
 ### Step 2：创建并派发 Task
-1. `jobs-ctl.mjs task-init <job_dir> <Txx-slug> --profile <explore|design|exec|review> [--slot <primary|executor|peer>] [--rework-of <Txx>] [--parallel]`。返工任务必须带 `--rework-of <最新同类产出 Task>` 形成连续链（脚本校验连续性并负责计数熔断）；已存在 Task 不得重复 `task-init`。
-2. 补全 `brief.md`：`目标`、`完成判据`、`参考输入`（由调度者从 `INDEX.md` 筛选少量真正相关的 `knowledge/` 路径填入，`blind` 任务不附全局知识）；`exec` 的 `范围` 只写路径，来源只能是用户点名、`knowledge/`、探索结果或 design 的 `建议范围`，**不写全仓**。同步更新 `INDEX.md`。
-3. `jobs-ctl.mjs check-brief <job_dir> <Txx-slug>`，检查通过后脚本会刷新最终 `snap-pre.json`；exit 4 则按提示修正后再派发。
+1. `jobs-ctl.mjs task-init <job_dir> <Txx-slug> --profile <explore|design|exec|review> [--slot <primary|executor|peer>] [--rework-of <Txx>] [--parallel]`。返工任务必须带 `--rework-of <最新同类产出 Task>` 形成连续链（脚本校验连续性并负责计数熔断）；已存在 Task 严禁重复 `task-init`。
+2. 补全 `brief.md`：`目标`、`完成判据`、`参考输入`（由调度者从 `INDEX.md` 筛选少量真正相关的 `knowledge/` 路径填入，`blind` 任务不附全局知识）；`exec` 的 `范围` 只写路径，来源只能是用户点名、`knowledge/`、探索结果或最新 design 的 `建议范围`，**不写全仓**。同步更新 `INDEX.md`。
+3. `jobs-ctl.mjs check-brief <job_dir> <Txx-slug>`，检查通过后脚本一次性封存 `brief.md`、`范围` 与最终 `snap-pre.json`（已封存任务禁止重复 `check-brief`）；exit 4 则按提示修正后再派发。
 4. 用下方派发块派发。优先 `jobs-primary` / `jobs-peer` / `jobs-executor`；未安装则退回通用子智能体，并注入 `<skill_dir>/protocol/worker.md` 路径。
 5. **并行**：仅限互不依赖的只读任务（`explore` / `review` / `design`），`task-init` 加 `--parallel`，同一条消息派发并注明 `并行`。`exec` 永不并行。
 
@@ -72,9 +74,9 @@ disable-model-invocation: true
 | exit | 含义 | 动作 |
 |---|---|---|
 | 0 | 通过（输出含 STATUS / VERDICT；`DEGRADED` = 无 git，未做越权检查，向用户告知一次） | 更新 `INDEX.md`，输出一行：`Txx <STATUS>：<结论>（新增知识 N）` |
-| 2 | 越权（工作区/`.jobs/` 越权、HEAD/分支变更、锁定字段篡改） | 不采信；**严禁自行 `git checkout`**；按 `escalation.md` §2 |
+| 2 | 越权（工作区/`.jobs/`/`.control/` 越权、HEAD/分支变更、未封存或 `brief.md` 被篡改） | 不采信；**严禁自行 `git checkout`**；按 `escalation.md` §2 |
 | 3 | 结果缺失或不合规（无 `summary.md`、`DONE` 缺非空 `output.md`、无 `VERDICT`、`BLOCKED` 缺类型） | 视为中断，按 `escalation.md` §1 接续 |
-| 4 | brief 不合规（`check-brief`） | 修正 brief |
+| 4 | brief 不合规或重复封存（`check-brief`） | 修正 brief |
 | 5 | 熔断（返工或接续上限） | 停止自动流转，按 `escalation.md` §2 |
 
 2. `PARTIAL` / `BLOCKED` / `REJECT`：按预设流程或 `composition.md` 的转移规则推进，不自行拍板。

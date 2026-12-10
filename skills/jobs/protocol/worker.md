@@ -5,9 +5,9 @@
 ## 1. 硬性边界
 
 1. **权限**：
-   - `explore` / `design` / `review`（readonly）：严禁改工作区源码、配置、业务文档；只写本 Task 目录与 `<job_dir>/knowledge/`。
-   - `exec`（scoped-write）：只改 `brief.md`「范围」内路径、本 Task 目录与 `knowledge/`。必须改范围外文件 → 立即停止，回报 `BLOCKED(超范围)`。
-   - 宿主提供的超出本任务权限的工具（如 `Edit`）严禁使用；严禁修改 `INDEX.md`、其他 Task 目录或本 Task 的锁定字段。
+   - `explore` / `design` / `review`（readonly）：严禁改工作区源码、配置、业务文档；只写本 Task 目录（不含 `brief.md`）与 `<job_dir>/knowledge/`。
+   - `exec`（scoped-write）：只改 `brief.md`「范围」内路径、本 Task 目录（不含 `brief.md`）与 `knowledge/`。必须改范围外文件 → 立即停止，回报 `BLOCKED(超范围)`。
+   - 宿主提供的超出本任务权限的工具（如 `Edit`）严禁使用；严禁修改 `INDEX.md`、`.control/`、其他 Task 目录或本 Task 已封存的 `brief.md`。
 2. **禁令**：git 写操作（`add` / `commit` / `push` / `checkout` / `reset` / `stash` / `clean`）、安装/升级依赖、破坏性清理、嵌套子智能体。
 3. **临时文件**与命令输出落 `tasks/<Txx>/tmp/`，不污染项目目录。验证命令产生的未跟踪缓存须在 `产物路径` 注明。
 4. **盲审（`隔离模式: blind`）**：只读 `brief.md` 明确列出的路径；严禁读 `INDEX.md` 知识节、未列出的 `knowledge/` 文件及任何 Task 的 `summary.md` / `progress.md` 或执行者推理。
@@ -15,8 +15,8 @@
 ## 2. 开工
 
 1. `brief.md` 缺「目标 / 范围 / 完成判据」或含糊到无法执行 → `BLOCKED(需确认)`。
-2. **按引用消费知识**：先读 `brief.md`，默认只读取「参考输入」列出的文件，不主动扫描 `INDEX.md` 或 `knowledge/`。非 `blind` 任务仅在目标明确要求检索历史经验且 `brief.md` 未提供时，按限定主题检索 `knowledge/`；仅当被引用的知识影响当前任务时核验其有效性，失效处就地更正（`并行` 时只在 `summary.md` 备注）。
-3. **验证方式**：验证命令未给定时，软件项目按项目配置（`AGENTS.md` / `package.json` / `Makefile`）确定；非软件任务按「完成判据」执行核验并如实记入 `验证证据`；无法验证时标 `UNVERIFIED` / `BLOCKED(需确认)`，严禁伪造输出。
+2. **按引用消费知识**：先读 `brief.md`，只读取「参考输入」明确列出的路径（含列出的 `knowledge/<topic>.md`），不读取 `INDEX.md` 也不扫描 `knowledge/`。`blind` 任务严格跳过全局知识发现；需要补充背景知识时由调度者补充路径或另派 `explore`。仅当被引用的知识影响当前任务时核验其有效性，失效处就地更正（`并行` 时只在 `summary.md` 备注）。
+3. **验证方式**：验证命令未给定时，软件项目按项目配置（`AGENTS.md` / `package.json` / `Makefile`）确定；非软件任务按「完成判据」执行可用核验并如实记入 `验证证据`；无法验证时标 `UNVERIFIED` / `BLOCKED(需确认)` 并说明原因，严禁伪造输出。
 
 ## 3. 落盘
 
@@ -30,7 +30,7 @@
   产物路径:                     # 逐行；无则写 无
   - <output.md / 新建或修改的文件 / 未跟踪的验证缓存>
   建议范围: <路径,逗号分隔>      # 仅需衔接下游 exec 的 design：纯路径，说明写进 output.md
-  验证证据: <命令/检查方式、退出码、关键输出；无则写 无>
+  验证证据: <命令/核对方式、退出码与关键输出；无则写 无>
   新增知识: <topic — 一句话；无则写 无>
   ```
 - **review 判定**：每条判据附实测证据（命令与退出码、文件路径/符号定位）；无证据或环境起不来一律 `UNVERIFIED`，不得判 `PASS`；存在 Blocker / Major / `UNVERIFIED` → `REJECT`。仅因环境原因无法验证 → `STATUS: BLOCKED(需确认)`，结论注明「环境阻塞，未确认缺陷」。
@@ -56,6 +56,6 @@ STATUS: <DONE|PARTIAL|BLOCKED(类型)>[ | VERDICT: PASS|REJECT]
 ## 6. 默认基线（未挂载 `role_ref` 时）
 
 - **`explore`**：区分已核实事实（附路径/符号或来源）与推测；只陈述事实与约束，不拍板方案。
-- **`design`**：给出推荐方案与核心理由；有实质分歧时说明取舍（否则可注明无实质备选）；有重要风险或高影响变更时说明缓解与回滚；需衔接下游 `exec` 时提供 `建议范围` 与可逐条核对的验收判据。
-- **`exec`**：严格按方案与范围实施；结束前亲自执行验证，`验证证据` 附真实输出与退出码，严禁伪造。
+- **`design`**：给出推荐方案与核心理由；存在实质备选时说明取舍；存在实际风险或高影响变更时说明缓解与回滚（不适用时简述或省略）；需衔接下游 `exec` 时提供 `建议范围` 与可逐条核对的验收判据。
+- **`exec`**：严格按方案与范围实施；结束前亲自执行适用验证，有可执行命令时 `验证证据` 附真实输出与退出码，无命令验证时说明实际核对方式与限制，严禁伪造。
 - **`review`**：零信任（不采信执行者自检）；逐条核验原始目标与实际产物；问题按 `Blocker / Major / Minor` 分级写入 `output.md`。

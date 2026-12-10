@@ -14,14 +14,14 @@
 ## 4. 不并行 `exec`
 并行写需要批级快照、范围并集校验、集成收口；`verify` 以单 Task 快照差集判越权，并行 exec 会互相误报。只读任务并行即可满足 `council` 与双审；需要真并行写，用 `git worktree` 开独立 Job。
 
-## 5. 派发前即时快照与 `.jobs/` 保护
-多轮 `exec` 后工作区已含前序合法改动，不能用 Job 初始化基线校验后续任务。`task-init` 采集初始快照，`check-brief` 通过后刷新最终 `snap-pre.json`（涵盖调度者对 `brief.md` 和 `INDEX.md` 的更新），`verify` 比对差集并校验 `HEAD`/分支未变。快照用 `git status -z` 且 `quotePath=false`（含中文路径，且不被 `trim` 吃掉首字符），并对 `.jobs/` 做显式遍历（兼容 `.gitignore`），只豁免当前 Task 目录与允许写入的 `knowledge/`。`ignore.txt` 与默认忽略项仅豁免未跟踪的测试/构建产物，已跟踪文件一律进入越权判定。
+## 5. 控制面隔离、一次性封存与即时快照
+Worker 可以写入本 Task 的产物与 `tmp/`，但不能触碰决定自身权限、快照基准和熔断状态的控制数据。因此 `task.json`、`snap-pre.json`、`snap.sha256`、`resume.count` 全部存放在 `.jobs/<job>/.control/<task>/`，不位于 Worker 可写的 `tasks/<task>/` 内。`check-brief` 通过时一次性封存 `brief.md` 哈希、`scope`、锁定字段与最终 `snap-pre.json`（封存后禁止再次 `check-brief` 刷新基线，普通运行路径不提供 `task-init --force`）。快照用 `git status -z` 且 `quotePath=false`，并显式遍历 `.jobs/`（兼容 `.gitignore`），`ignore.txt` 仅豁免未跟踪的测试/构建产物。
 
-## 6. 门禁分层与退出码
-门禁本质是“协议约束 + 事后确定性越权检测”，并非操作系统级 ACL；高风险隔离仍依赖 `git worktree` 或宿主沙箱。`task-init` 落盘 `tmp/task.json` 作为不可变元数据基准：`check-brief`（4）与 `verify`（2 越权 / 3 结果不合规）均以此校验锁定字段与权限；`task-init --rework-of` 与 `resume`（5）负责熔断。计数由文件系统推导，上下文压缩后仍有效。
+## 6. 门禁分层与 fail-closed 退出码
+门禁本质是“协议约束 + 事后确定性越权检测”，并非操作系统级 ACL；高风险隔离仍依赖 `git worktree` 或宿主沙箱。`verify` 严格 fail-closed：控制记录缺失、未封存、校验哈希不匹配、`brief.md` 被篡改或 `HEAD`/分支变化均直接 exit 2，绝不回退到从 `brief.md` 推导权限。`check-brief`（4）负责派发前封存拦截；`task-init --rework-of` 与 `resume`（5）负责熔断。
 
 ## 7. 一套返工口径
-`dev-pipeline` 的设计修订 / 修复轮 / 回头上限 / `r_base` 合并为一个概念：返工链深度（`返工自` 字段）。设计受阻回路只是"对 design 的一次返工"，计入同一上限。
+`dev-pipeline` 的设计修订 / 修复轮 / 回头上限 / `r_base` 合并为一个概念：连续返工链深度（`返工自` 字段）。设计受阻回路只是"对最新 design 的一次返工"，计入设计返工链上限；脚本拦截同父分叉断链。
 
 ## 8. 有意不带回的能力
 TDD / 逐片 / 规范审查开关矩阵、`r_base` 锚点、cross-review、片级验收、`check-scope` 的设计改动清单比对。它们绑定特定研发流程，与"领域可扩展协议层"定位冲突；需要时用 `role_ref` 或外部 workflow 扩展。
