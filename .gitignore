@@ -1,0 +1,4 @@
+.pipeline/
+.outsource/
+.playwright-mcp/
+.DS_Store
