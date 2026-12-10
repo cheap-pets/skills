@@ -62,11 +62,11 @@ disable-model-invocation: true
 - 恢复旧 Job：`jobs-ctl.mjs status <job_dir>`；有未完成任务则询问是否接续，不重读历史已完成任务全文。
 
 ### Step 2：创建并派发 Task
-1. `jobs-ctl.mjs task-init <job_dir> <Txx-slug> --profile <explore|design|exec|review> [--slot <primary|executor|peer>] [--rework-of <Txx>] [--parallel]`。返工任务必须带 `--rework-of <最新同类产出 Task>` 形成连续链（脚本校验连续性并负责计数熔断）；已存在 Task 严禁重复 `task-init`。
+1. `jobs-ctl.mjs task-init <job_dir> <Txx-slug> --profile <explore|design|exec|review> [--slot <primary|executor|peer>] [--rework-of <Txx>] [--parallel [--batch <id>]]`。返工任务必须带 `--rework-of <最新同类产出 Task>` 形成连续链（脚本校验连续性并负责计数熔断）；已存在 Task 严禁重复 `task-init`。
 2. 补全 `brief.md`：`目标`、`完成判据`、`参考输入`（由调度者从 `INDEX.md` 筛选少量真正相关的 `knowledge/` 路径填入，`blind` 任务不附全局知识）；`exec` 的 `范围` 只写路径，来源只能是用户点名、`knowledge/`、探索结果或最新 design 的 `建议范围`，**不写全仓**。同步更新 `INDEX.md`。
-3. `jobs-ctl.mjs check-brief <job_dir> <Txx-slug>`，检查通过后脚本一次性封存 `brief.md`、`范围` 与最终 `snap-pre.json`（已封存任务禁止重复 `check-brief`）；exit 4 则按提示修正后再派发。
+3. `jobs-ctl.mjs check-brief <job_dir> <Txx-slug> [Tyy-slug ...]`（并行批次可一次联合封存，确保所有成员共享同一基线快照），检查通过后脚本一次性封存 `brief.md`、`范围` 与最终 `snap-pre.json`（已封存任务禁止重复 `check-brief`）；exit 4 则按提示修正后再派发。
 4. 用下方派发块派发。优先 `jobs-primary` / `jobs-peer` / `jobs-executor`；未安装则退回通用子智能体，并注入 `<skill_dir>/protocol/worker.md` 路径。
-5. **并行**：仅限互不依赖的只读任务（`explore` / `review` / `design`），`task-init` 加 `--parallel`，同一条消息派发并注明 `并行`。`exec` 永不并行。
+5. **并行**：仅限互不依赖的只读任务（`explore` / `review` / `design`），`task-init` 加 `--parallel`（多批时可指定 `--batch <id>`），并用 `check-brief <job_dir> <T01> <T02> ...` 联合封存后在同一条消息派发并注明 `并行`。`exec` 永不并行。
 
 ### Step 3：门禁与推进
 1. 返回后立即 `jobs-ctl.mjs verify <job_dir> <Txx-slug>`：

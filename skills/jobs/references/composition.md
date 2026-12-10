@@ -7,7 +7,7 @@
 - `T01` 经 `verify` 通过后，调度者在 `T02/brief.md` 的「参考输入」填 `tasks/T01-<slug>/output.md`（以及由调度者按需筛选的少量高相关 `knowledge/*.md`）。`exec` 的 `范围` 取自 design 的 `建议范围`（grep `summary.md` 该行）。
 
 ## 2. 并行扇出与汇合
-- **仅限只读任务**（`explore` / `review` / `design`）可并行：`task-init` 传入 `--parallel`，同一条消息派发并追加约束 `并行`（`verify` 将拦截对既有 `knowledge/` 文件的修改）。`exec` 永不并行；确需同时改不同模块，用 `git worktree` 分别开独立 Job。
+- **仅限只读任务**（`explore` / `review` / `design`）可并行：`task-init` 传入 `--parallel`（可选 `--batch <id>`），并用 `check-brief <job_dir> <T01> <T02> ...` 联合封存同一批次后再于同一条消息派发、追加约束 `并行`（`verify` 放行同批成员各自的交付物，拦截跨 Task 篡改 `brief.md` / `.control/` 及修改既有 `knowledge/` 文件）。`exec` 永不并行；确需同时改不同模块，用 `git worktree` 分别开独立 Job。
 - 汇合：结论简单则调度者直接汇总；需综合则新建 `design` Task，把各路 `tasks/T0k/output.md` 路径填入「参考输入」，由 `primary` 产出裁决。
 
 ## 3. 盲审与返工闭环

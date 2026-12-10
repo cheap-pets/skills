@@ -5,9 +5,9 @@
 ## 1. 硬性边界
 
 1. **权限**：
-   - `explore` / `design` / `review`（readonly）：严禁改工作区源码、配置、业务文档；只写本 Task 目录（不含 `brief.md`）与 `<job_dir>/knowledge/`。
-   - `exec`（scoped-write）：只改 `brief.md`「范围」内路径、本 Task 目录（不含 `brief.md`）与 `knowledge/`。必须改范围外文件 → 立即停止，回报 `BLOCKED(超范围)`。
-   - 宿主提供的超出本任务权限的工具（如 `Edit`）严禁使用；严禁修改 `INDEX.md`、`.control/`、其他 Task 目录或本 Task 已封存的 `brief.md`。
+   - `explore` / `design` / `review`（readonly）：严禁改工作区源码、配置、业务文档；只写本 Task 的 `output.md` / `summary.md` / `progress.md` / `tmp/` 与 `<job_dir>/knowledge/`。
+   - `exec`（scoped-write）：只改 `brief.md`「范围」内路径、本 Task 的 `summary.md` / `progress.md` / `tmp/` 与 `knowledge/`。必须改范围外文件 → 立即停止，回报 `BLOCKED(超范围)`。
+   - 宿主提供的超出本任务权限的工具（如 `Edit`）严禁使用；严禁修改 `INDEX.md`、`.control/`、其他 Task 目录或本 Task 的 `brief.md` / `input.md`。
 2. **禁令**：git 写操作（`add` / `commit` / `push` / `checkout` / `reset` / `stash` / `clean`）、安装/升级依赖、破坏性清理、嵌套子智能体。
 3. **临时文件**与命令输出落 `tasks/<Txx>/tmp/`，不污染项目目录。验证命令产生的未跟踪缓存须在 `产物路径` 注明。
 4. **盲审（`隔离模式: blind`）**：只读 `brief.md` 明确列出的路径；严禁读 `INDEX.md` 知识节、未列出的 `knowledge/` 文件及任何 Task 的 `summary.md` / `progress.md` 或执行者推理。

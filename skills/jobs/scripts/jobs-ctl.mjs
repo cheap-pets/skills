@@ -13,6 +13,8 @@ const HARD_IGNORE = ['.git/', 'node_modules/'];
 const DEFAULT_SOFT_IGNORE = ['dist/', 'build/', 'coverage/', '.next/', '.nuxt/', '.turbo/', '.cache/', '.vite/', '*.tsbuildinfo'];
 const VALID_SLOTS = ['primary', 'executor', 'peer'];
 const TASK_ID_RE = /^T\d{2,}-[A-Za-z0-9_-]+$/;
+const BATCH_ID_RE = /^[A-Za-z0-9_-]+$/;
+const REQUIRED_SINGLE_FIELDS = ['协议态', '槽位', '权限', '隔离模式', '范围', '返工自', '目标', '完成判据'];
 const PROFILES = {
   explore: { perm: 'readonly', isolation: 'inherit', defaultSlot: 'executor' },
   design:  { perm: 'readonly', isolation: 'inherit', defaultSlot: 'primary' },
@@ -107,6 +109,14 @@ function walkTrackedDir(root, dirRel, files) {
 
 const isUntrackedOrAbsent = (entry) => !entry || entry.startsWith('??:');
 
+// 仅放行 Worker 规定的任务交付与过程路径，保护 brief.md / input.md / 控制记录
+function isAllowedTaskWrite(rel, taskRel) {
+  if (rel === `${taskRel}/output.md`) return true;
+  if (rel === `${taskRel}/summary.md`) return true;
+  if (rel === `${taskRel}/progress.md`) return true;
+  return rel.startsWith(`${taskRel}/tmp/`);
+}
+
 // 快照：记录 HEAD/分支 与 路径 -> "状态:内容哈希"。显式扫描 .jobs/（含 .control/）以兼容 .gitignore。
 function captureSnapshot(cwd = process.cwd()) {
   const base = getGitBaseline(cwd);
@@ -134,11 +144,12 @@ function captureSnapshot(cwd = process.cwd()) {
 function writeSealedSnapshot(ctrlDir, snap) {
   const snapPrePath = path.join(ctrlDir, 'snap-pre.json');
   const snapSealPath = path.join(ctrlDir, 'snap.sha256');
-  if (snap.hasGit && snap.root) {
-    delete snap.files[norm(path.relative(snap.root, snapPrePath))];
-    delete snap.files[norm(path.relative(snap.root, snapSealPath))];
+  const copy = { ...snap, files: { ...snap.files } };
+  if (copy.hasGit && copy.root) {
+    delete copy.files[norm(path.relative(copy.root, snapPrePath))];
+    delete copy.files[norm(path.relative(copy.root, snapSealPath))];
   }
-  fs.writeFileSync(snapPrePath, JSON.stringify(snap, null, 2), 'utf8');
+  fs.writeFileSync(snapPrePath, JSON.stringify(copy, null, 2), 'utf8');
   fs.writeFileSync(snapSealPath, sha256File(snapPrePath) + '\n', 'utf8');
 }
 
@@ -167,9 +178,56 @@ function parseField(content, label) {
   return m ? m[1].trim() : '';
 }
 
+function countField(content, label) {
+  const m = content.match(new RegExp(`^-\\s*${label}\\s*[:：]`, 'gm'));
+  return m ? m.length : 0;
+}
+
 function parseScopeList(scopeStr) {
   if (!scopeStr || scopeStr.startsWith('<')) return [];
-  return scopeStr.split(/[,，、;；\s]+/).map((s) => norm(s.trim().replace(/^`|`$/g, ''))).filter(Boolean);
+  return scopeStr.split(/[,，、;；\s]+/).map((s) => s.trim().replace(/^`|`$/g, '')).filter(Boolean);
+}
+
+function validateScopePath(rawPath, rootDir) {
+  const s = rawPath.replace(/\\/g, '/');
+  if (!s) return '「范围」包含空路径';
+  if (/^(全仓|全部|所有|\*+|\.|\/)$/.test(s)) return `「范围」不得写全仓: ${rawPath}`;
+  if (/[*?（）()]/.test(s)) return `「范围」只写路径（不支持通配符，说明写到职责边界）: ${rawPath}`;
+  if (path.isAbsolute(rawPath) || /^[A-Za-z]:/.test(s) || s.startsWith('/')) {
+    return `「范围」禁止使用绝对路径或盘符路径: ${rawPath}`;
+  }
+  const clean = s.replace(/^\.\//, '');
+  const segs = clean.split('/').filter((seg) => seg.length > 0);
+  if (segs.length === 0 || segs.some((seg) => seg === '..' || seg === '.')) {
+    return `「范围」禁止包含 . 或 .. 路径段: ${rawPath}`;
+  }
+  if (rootDir) {
+    const resolvedRoot = path.resolve(rootDir);
+    const resolvedTarget = path.resolve(resolvedRoot, clean);
+    const relCheck = path.relative(resolvedRoot, resolvedTarget);
+    if (!relCheck || relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
+      return `「范围」解析后越出仓库根目录: ${rawPath}`;
+    }
+    try {
+      const realRoot = fs.realpathSync(resolvedRoot);
+      let probe = resolvedTarget;
+      while (!fs.existsSync(probe)) {
+        const parent = path.dirname(probe);
+        if (parent === probe) break;
+        probe = parent;
+      }
+      if (fs.existsSync(probe)) {
+        const realProbe = fs.realpathSync(probe);
+        const realRel = path.relative(realRoot, realProbe);
+        if (realRel.startsWith('..') || path.isAbsolute(realRel)) {
+          return `「范围」经符号链接指向仓库外: ${rawPath}`;
+        }
+      }
+    } catch {
+      return `「范围」路径真实性校验失败: ${rawPath}`;
+    }
+  }
+  return '';
 }
 
 function isUnderAllowedScope(rel, allowed) {
@@ -195,6 +253,18 @@ function readTaskMeta(absJob, taskSlug) {
   } catch {
     return null;
   }
+}
+
+function listBatchSiblings(absJob, batch, excludeSlug) {
+  const ctrlRoot = path.join(absJob, '.control');
+  if (!batch || !fs.existsSync(ctrlRoot)) return [];
+  const res = [];
+  for (const d of fs.readdirSync(ctrlRoot).sort()) {
+    if (d === excludeSlug) continue;
+    const m = readTaskMeta(absJob, d);
+    if (m && m.parallel && m.batch === batch) res.push(d);
+  }
+  return res;
 }
 
 function checkLockedFields(brief, taskMeta) {
@@ -350,7 +420,7 @@ function cmdTaskInit(args) {
   }
   const [jobDir, taskSlug] = args;
   if (!jobDir || !taskSlug) {
-    die('用法: jobs-ctl.mjs task-init <job_dir> <Txx-slug> [--profile explore|design|exec|review] [--slot primary|executor|peer] [--rework-of <Txx>] [--parallel]');
+    die('用法: jobs-ctl.mjs task-init <job_dir> <Txx-slug> [--profile explore|design|exec|review] [--slot primary|executor|peer] [--rework-of <Txx>] [--parallel] [--batch <id>]');
   }
   if (!TASK_ID_RE.test(taskSlug)) {
     die(`非法 Task ID: ${taskSlug}（须匹配 ^T\\d{2,}-[A-Za-z0-9_-]+$，禁止包含路径分隔符或 ..）`);
@@ -360,11 +430,16 @@ function cmdTaskInit(args) {
   let slotArg = '';
   let reworkOf = '';
   let parallel = false;
+  let batchArg = '';
   for (let i = 2; i < args.length; i++) {
     if (args[i] === '--profile' && args[i + 1]) profile = args[++i];
     else if (args[i] === '--slot' && args[i + 1]) slotArg = args[++i];
     else if (args[i] === '--rework-of' && args[i + 1]) reworkOf = args[++i];
     else if (args[i] === '--parallel') parallel = true;
+    else if (args[i] === '--batch' && args[i + 1]) {
+      batchArg = args[++i];
+      parallel = true;
+    }
   }
   if (!PROFILES[profile]) die(`未知 profile: ${profile}（可选: ${Object.keys(PROFILES).join(', ')}）`);
 
@@ -373,6 +448,8 @@ function cmdTaskInit(args) {
   if (!VALID_SLOTS.includes(slot)) die(`未知槽位: ${slot}（可选: ${VALID_SLOTS.join(', ')}）`);
   if (profile === 'review' && slot !== 'peer') die('review 协议态必须使用 peer 槽位');
   if (parallel && meta.perm !== 'readonly') die('exec 任务严禁使用 --parallel');
+  const batch = parallel ? (batchArg || 'default') : '';
+  if (batch && !BATCH_ID_RE.test(batch)) die(`非法 batch ID: ${batch}（仅允许字母、数字、_、-）`);
 
   const absJob = path.resolve(jobDir);
   const tasksDir = path.join(absJob, 'tasks');
@@ -429,80 +506,124 @@ function cmdTaskInit(args) {
     slot,
     reworkOf: parentId,
     parallel,
+    batch,
     sealed: false,
     scope: [],
     briefHash: ''
   }, null, 2), 'utf8');
 
-  appendLog(absJob, 'TASK_INIT', `${taskSlug} profile=${profile} slot=${slot}${parentId ? ' rework-of=' + parentId : ''}${parallel ? ' parallel=true' : ''}`);
-  console.log(`[jobs-ctl] Task 已初始化: ${taskDir} (profile=${profile}, slot=${slot}${parentId ? ', 返工自 ' + parentId : ''}${parallel ? ', parallel' : ''}；补全 brief 与 INDEX 后请运行 check-brief 封存)`);
+  appendLog(absJob, 'TASK_INIT', `${taskSlug} profile=${profile} slot=${slot}${parentId ? ' rework-of=' + parentId : ''}${parallel ? ' parallel=' + batch : ''}`);
+  console.log(`[jobs-ctl] Task 已初始化: ${taskDir} (profile=${profile}, slot=${slot}${parentId ? ', 返工自 ' + parentId : ''}${parallel ? ', batch=' + batch : ''}；补全 brief 与 INDEX 后请运行 check-brief 封存)`);
 }
 
-// 派发前检查 brief 并一次性封存：校验控制记录、必填项、范围、盲审隔离、≤20 行；通过后封存 briefHash/scope 与 snap-pre.json
+// 派发前检查并一次性封存 brief（支持单 Task 或同批多并行 Task 联合封存共享基线快照）
 function cmdCheckBrief(args) {
-  const [jobDir, taskSlug] = args;
-  if (!jobDir || !taskSlug) die('用法: jobs-ctl.mjs check-brief <job_dir> <Txx-slug>');
+  const [jobDir, ...taskSlugs] = args;
+  if (!jobDir || taskSlugs.length === 0) die('用法: jobs-ctl.mjs check-brief <job_dir> <Txx-slug> [Tyy-slug ...]');
   const absJob = path.resolve(jobDir);
-  const taskDir = path.join(absJob, 'tasks', taskSlug);
-  const ctrlDir = getControlDir(absJob, taskSlug);
-  const briefPath = path.join(taskDir, 'brief.md');
-  if (!fs.existsSync(briefPath)) die(`缺少 brief.md: ${briefPath}`, 4);
+  const base = getGitBaseline();
+  const rootDir = base.hasGit ? base.root : process.cwd();
+  const validated = [];
 
-  const taskMeta = readTaskMeta(absJob, taskSlug);
-  if (!taskMeta) die(`缺少控制记录 .control/${taskSlug}/task.json，请先通过 task-init 创建任务`, 4);
-  if (taskMeta.sealed) die(`Task ${taskSlug} 已封存，禁止重复执行 check-brief 刷新快照（接续请用 resume）`, 4);
+  for (const taskSlug of taskSlugs) {
+    const taskDir = path.join(absJob, 'tasks', taskSlug);
+    const ctrlDir = getControlDir(absJob, taskSlug);
+    const briefPath = path.join(taskDir, 'brief.md');
+    if (!fs.existsSync(briefPath)) die(`缺少 brief.md: ${briefPath}`, 4);
 
-  const brief = fs.readFileSync(briefPath, 'utf8');
-  const errs = [...checkLockedFields(brief, taskMeta)];
+    const taskMeta = readTaskMeta(absJob, taskSlug);
+    if (!taskMeta) die(`缺少控制记录 .control/${taskSlug}/task.json，请先通过 task-init 创建任务`, 4);
+    if (taskMeta.sealed) die(`Task ${taskSlug} 已封存，禁止重复执行 check-brief 刷新快照（接续请用 resume）`, 4);
+    if (taskSlugs.length > 1 && !taskMeta.parallel) {
+      die(`批量 check-brief 仅限 --parallel 并行任务，${taskSlug} 非并行任务`, 4);
+    }
 
-  const profile = taskMeta.profile;
-  const meta = PROFILES[profile];
-  if (!meta) errs.push(`协议态非法: ${profile || '(空)'}`);
+    const brief = fs.readFileSync(briefPath, 'utf8');
+    const errs = [];
 
-  const slot = parseField(brief, '槽位');
-  if (!VALID_SLOTS.includes(slot)) {
-    errs.push(`「槽位」须为单一确定值（${VALID_SLOTS.join(' / ')}），当前: ${slot || '(空)'}`);
-  } else if (profile === 'review' && slot !== 'peer') {
-    errs.push('review 协议态的「槽位」必须为 peer');
+    for (const label of REQUIRED_SINGLE_FIELDS) {
+      const cnt = countField(brief, label);
+      if (cnt === 0) errs.push(`缺少必填字段「${label}」`);
+      else if (cnt > 1) errs.push(`字段「${label}」重复出现 ${cnt} 次（须恰好出现一次）`);
+    }
+
+    errs.push(...checkLockedFields(brief, taskMeta));
+
+    const profile = taskMeta.profile;
+    const meta = PROFILES[profile];
+    if (!meta) errs.push(`协议态非法: ${profile || '(空)'}`);
+
+    const slot = parseField(brief, '槽位');
+    if (!VALID_SLOTS.includes(slot)) {
+      errs.push(`「槽位」须为单一确定值（${VALID_SLOTS.join(' / ')}），当前: ${slot || '(空)'}`);
+    } else if (profile === 'review' && slot !== 'peer') {
+      errs.push('review 协议态的「槽位」必须为 peer');
+    }
+
+    for (const label of ['目标', '完成判据']) {
+      const v = parseField(brief, label);
+      if (!v || v.startsWith('<')) errs.push(`「${label}」未填写`);
+    }
+
+    let scope = [];
+    if (meta && meta.perm === 'scoped-write') {
+      const rawScope = parseScopeList(parseField(brief, '范围'));
+      if (rawScope.length === 0) errs.push('「范围」未填写具体路径');
+      for (const s of rawScope) {
+        const err = validateScopePath(s, rootDir);
+        if (err) errs.push(err);
+        else scope.push(norm(s));
+      }
+    }
+    if (meta && meta.isolation === 'blind' && /(summary|progress)\.md/.test(brief)) {
+      errs.push('blind 任务的 brief 不得引用任何 summary.md / progress.md（改引 output.md、需求原文或 tmp/changed.txt）');
+    }
+    const lines = brief.split(/\r?\n/).filter((l) => l.trim()).length;
+    if (lines > 20) errs.push(`brief 共 ${lines} 行，超过 20 行（长内容写入 input.md）`);
+
+    if (errs.length) {
+      console.error(`[jobs-ctl] CHECK-BRIEF FAIL: ${taskSlug}`);
+      errs.forEach((e) => console.error(`  - ${e}`));
+      process.exit(4);
+    }
+    validated.push({ taskSlug, ctrlDir, briefPath, taskMeta, scope });
   }
 
-  for (const label of ['目标', '完成判据']) {
-    const v = parseField(brief, label);
-    if (!v || v.startsWith('<')) errs.push(`「${label}」未填写`);
+  // 先写入所有封存 task.json，再统一采集一份共享快照，保证并行批次视图完全一致
+  for (const item of validated) {
+    const sealedMeta = {
+      ...item.taskMeta,
+      sealed: true,
+      sealedAt: nowISO(),
+      scope: item.scope,
+      briefHash: sha256File(item.briefPath)
+    };
+    fs.writeFileSync(path.join(item.ctrlDir, 'task.json'), JSON.stringify(sealedMeta, null, 2), 'utf8');
+    appendLog(absJob, 'CHECK_BRIEF_SEAL', item.taskSlug);
   }
 
-  let scope = [];
-  if (meta && meta.perm === 'scoped-write') {
-    scope = parseScopeList(parseField(brief, '范围'));
-    if (scope.length === 0) errs.push('「范围」未填写具体路径');
-    for (const s of scope) {
-      if (/^(全仓|全部|所有|\*+|\.|\/)$/.test(s)) errs.push(`「范围」不得写全仓: ${s}`);
-      else if (/[*?（）()]/.test(s)) errs.push(`「范围」只写路径（不支持通配符，说明写到职责边界）: ${s}`);
+  const sharedSnap = captureSnapshot();
+  for (const item of validated) {
+    writeSealedSnapshot(item.ctrlDir, sharedSnap);
+  }
+
+  // 若调度者分多次对同批次并行 Task 调用 check-brief，将新封存成员的控制文件同步进已封存兄弟的快照
+  const sealedSet = new Set(validated.map((v) => v.taskSlug));
+  for (const item of validated) {
+    if (!item.taskMeta.parallel || !item.taskMeta.batch) continue;
+    const newCtrlFiles = [
+      path.join(item.ctrlDir, 'task.json'),
+      path.join(item.ctrlDir, 'snap-pre.json'),
+      path.join(item.ctrlDir, 'snap.sha256')
+    ];
+    for (const sib of listBatchSiblings(absJob, item.taskMeta.batch, item.taskSlug)) {
+      if (sealedSet.has(sib)) continue;
+      const sibMeta = readTaskMeta(absJob, sib);
+      if (sibMeta && sibMeta.sealed) syncSnapFiles(getControlDir(absJob, sib), newCtrlFiles);
     }
   }
-  if (meta && meta.isolation === 'blind' && /(summary|progress)\.md/.test(brief)) {
-    errs.push('blind 任务的 brief 不得引用任何 summary.md / progress.md（改引 output.md、需求原文或 tmp/changed.txt）');
-  }
-  const lines = brief.split(/\r?\n/).filter((l) => l.trim()).length;
-  if (lines > 20) errs.push(`brief 共 ${lines} 行，超过 20 行（长内容写入 input.md）`);
 
-  if (errs.length) {
-    console.error(`[jobs-ctl] CHECK-BRIEF FAIL: ${taskSlug}`);
-    errs.forEach((e) => console.error(`  - ${e}`));
-    process.exit(4);
-  }
-
-  const sealedMeta = {
-    ...taskMeta,
-    sealed: true,
-    sealedAt: nowISO(),
-    scope,
-    briefHash: sha256File(briefPath)
-  };
-  fs.writeFileSync(path.join(ctrlDir, 'task.json'), JSON.stringify(sealedMeta, null, 2), 'utf8');
-  appendLog(absJob, 'CHECK_BRIEF_SEAL', taskSlug);
-  writeSealedSnapshot(ctrlDir, captureSnapshot());
-  console.log(`[jobs-ctl] CHECK-BRIEF PASS & SEALED: ${taskSlug}（brief、范围与 snap-pre 已一次性封存）`);
+  console.log(`[jobs-ctl] CHECK-BRIEF PASS & SEALED: ${taskSlugs.join(', ')}（brief、范围与 snap-pre 已一次性封存）`);
 }
 
 function cmdVerify(args) {
@@ -607,19 +728,24 @@ function cmdVerify(args) {
     snapPre = JSON.parse(fs.readFileSync(snapPrePath, 'utf8'));
   }
 
+  const runLogRel = rel(path.join(absJob, 'run.log'));
   const snapPreRel = rel(snapPrePath);
   const snapSealRel = rel(snapSealPath);
   const taskRel = rel(taskDir);
+  const siblingTaskRels = parallel
+    ? listBatchSiblings(absJob, taskMeta.batch, taskSlug).map((s) => rel(path.join(absJob, 'tasks', s)))
+    : [];
+  const allowedTaskRels = [taskRel, ...siblingTaskRels];
   const knowRel = rel(path.join(absJob, 'knowledge'));
   const ignore = loadIgnore(absJob);
   const changed = [];
 
   for (const k of new Set([...Object.keys(snapPre.files), ...Object.keys(snapPost.files)])) {
-    if (k === snapPreRel || k === snapSealRel) continue;
+    if (k === runLogRel || k === snapPreRel || k === snapSealRel) continue;
     const preVal = snapPre.files[k];
     const postVal = snapPost.files[k];
     if (preVal === postVal) continue;
-    if (isUnderAllowedScope(k, [taskRel])) continue;
+    if (allowedTaskRels.some((tRel) => isAllowedTaskWrite(k, tRel))) continue;
     if (isUnderAllowedScope(k, [knowRel])) {
       if (!parallel || preVal === undefined) continue;
     }
@@ -633,7 +759,6 @@ function cmdVerify(args) {
   const totalViolations = gitViolations.length + violations.length;
   if (totalViolations) {
     appendLog(absJob, 'VERIFY_FAIL', `${taskSlug} violations=${totalViolations}`);
-    syncSnapFiles(ctrlDir, [path.join(absJob, 'run.log')]);
     console.error('[jobs-ctl] VERIFY FAIL: 检测到越权或非法变更！');
     gitViolations.forEach((v) => console.error(`  - [Git 历史] ${v}`));
     violations.forEach((v) => {
@@ -649,7 +774,6 @@ function cmdVerify(args) {
   if (problems.length) failProblems();
 
   appendLog(absJob, 'VERIFY_PASS', `${taskSlug} status=${statusText} changed=${changed.length}`);
-  syncSnapFiles(ctrlDir, [path.join(absJob, 'run.log')]);
   console.log(`[jobs-ctl] VERIFY PASS: ${taskSlug} | ${profile} | 变更=${changed.length} | STATUS=${statusText} | VERDICT=${verdictText}${changed.length ? ' | 清单=tmp/changed.txt' : ''}`);
 }
 
@@ -664,13 +788,12 @@ function cmdResume(args) {
   const n = readCount(f);
   if (n >= RESUME_MAX) {
     appendLog(absJob, 'RESUME_FUSE', `${taskSlug} count=${n}`);
-    syncSnapFiles(ctrlDir, [path.join(absJob, 'run.log')]);
     console.error(`[jobs-ctl] FUSE: ${taskSlug} 已接续 ${n} 次仍未完成，停止派发，读取 progress.md / summary.md 向用户汇报卡点。`);
     process.exit(5);
   }
   fs.writeFileSync(f, String(n + 1), 'utf8');
   appendLog(absJob, 'RESUME', `${taskSlug} ${n + 1}/${RESUME_MAX}`);
-  syncSnapFiles(ctrlDir, [f, path.join(absJob, 'run.log')]);
+  syncSnapFiles(ctrlDir, [f]);
   console.log(`[jobs-ctl] RESUME ${n + 1}/${RESUME_MAX}: ${taskSlug}（沿用原目录与已封存快照，派发新实例并在追加约束注明「接续」）`);
 }
 

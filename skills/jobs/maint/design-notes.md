@@ -15,7 +15,7 @@
 并行写需要批级快照、范围并集校验、集成收口；`verify` 以单 Task 快照差集判越权，并行 exec 会互相误报。只读任务并行即可满足 `council` 与双审；需要真并行写，用 `git worktree` 开独立 Job。
 
 ## 5. 控制面隔离、一次性封存与即时快照
-Worker 可以写入本 Task 的产物与 `tmp/`，但不能触碰决定自身权限、快照基准和熔断状态的控制数据。因此 `task.json`、`snap-pre.json`、`snap.sha256`、`resume.count` 全部存放在 `.jobs/<job>/.control/<task>/`，不位于 Worker 可写的 `tasks/<task>/` 内。`check-brief` 通过时一次性封存 `brief.md` 哈希、`scope`、锁定字段与最终 `snap-pre.json`（封存后禁止再次 `check-brief` 刷新基线，普通运行路径不提供 `task-init --force`）。快照用 `git status -z` 且 `quotePath=false`，并显式遍历 `.jobs/`（兼容 `.gitignore`），`ignore.txt` 仅豁免未跟踪的测试/构建产物。
+Worker 可以写入本 Task 的产物与 `tmp/`，但不能触碰决定自身权限、快照基准和熔断状态的控制数据。因此 `task.json`、`snap-pre.json`、`snap.sha256`、`resume.count` 全部存放在 `.jobs/<job>/.control/<task>/`，不位于 Worker 可写的 `tasks/<task>/` 内。`check-brief` 通过时一次性封存 `brief.md` 哈希、`scope`、锁定字段与最终 `snap-pre.json`（封存后禁止再次 `check-brief` 刷新基线，普通运行路径不提供 `task-init --force`）。快照用 `git status -z` 且 `quotePath=false`，并显式遍历 `.jobs/`（兼容 `.gitignore`）；`verify` 仅放行本 Task（及同并行批次成员）的 `output.md` / `summary.md` / `progress.md` / `tmp/`，排除脚本自身追加的 `run.log`，严格保护 `brief.md`、`input.md` 与 `.control/`；`ignore.txt` 仅豁免未跟踪的测试/构建产物。
 
 ## 6. 门禁分层与 fail-closed 退出码
 门禁本质是“协议约束 + 事后确定性越权检测”，并非操作系统级 ACL；高风险隔离仍依赖 `git worktree` 或宿主沙箱。`verify` 严格 fail-closed：控制记录缺失、未封存、校验哈希不匹配、`brief.md` 被篡改或 `HEAD`/分支变化均直接 exit 2，绝不回退到从 `brief.md` 推导权限。`check-brief`（4）负责派发前封存拦截；`task-init --rework-of` 与 `resume`（5）负责熔断。

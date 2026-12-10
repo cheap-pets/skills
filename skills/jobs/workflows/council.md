@@ -14,7 +14,7 @@
 | `S2` 汇合裁决 | `design` (`primary`) | `T01..TN/output.md` 路径列表 | `T_join/output.md`（综合结论） | `DONE` -> 结束 | `resume <= 2` | 停点汇报 |
 
 ## 检查点与特殊规则
-- `S1` 必须为每个 Task 传入 `--parallel` 并在同一条消息并发派发，全部附 `并行`（只允许新建知识文件）。
+- `S1` 必须为每个 Task 传入 `--parallel`（可选 `--batch <id>`），并通过 `check-brief <job_dir> <T01> ... <TN>` 联合封存后再于同一条消息并发派发，全部附 `并行`（只允许新建知识文件）。
 - **协议态选用**：开放式多视角调研、方案探索与观点收集使用 `explore`；已有明确待审标的与核验标准、需给出 `PASS / REJECT` 结论的多维独立审查才使用 `review`。
 
 ## 结束
