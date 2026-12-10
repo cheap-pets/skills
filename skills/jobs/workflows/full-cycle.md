@@ -3,7 +3,7 @@
 适用：跨多模块/多主题的复杂任务、高风险改造，需要「探索 → 方案 → 盲审 → 确认 → 执行 → 独立验收」。
 
 ## 前置
-- `node <skill_dir>/scripts/jobs-ctl.mjs init <job_dir> --workflow full-cycle`，完成 SKILL.md 的启动确认。
+- `node <skill_dir>/scripts/jobs-ctl.mjs init <job_dir> --workflow full-cycle`，仅在完成判据模糊或存在关键分叉时按 `SKILL.md` 发起一次启动澄清。
 - 需求边界极清晰时，经用户同意可跳过 `S1`。
 
 ## 阶段与状态转移表
@@ -19,7 +19,7 @@
 ## 检查点与特殊规则
 - **人工检查点**：`S3` `PASS` 后向用户呈报方案路径 `T02/output.md` 与 `建议范围`，确认后才进 `S4`；设计因 `BLOCKED` 回路修订后同样需重新确认。
 - **防锚定**：`S3` 不得获得 `T02/summary.md`；`S5` 不得获得 `T04/summary.md`（`check-brief` 拦截）。
-- **并行扩展**：`S1` 可拆为多个并行 `explore`；`S5` 可并行双审（规范审 + 验收审，不同 `role_ref`）。
+- **并行扩展**：`S1` 可拆为多个并行 `explore`；`S5` 可并行双审（规范审 + 验收审，不同 `role_ref`），均需带 `--parallel`。
 
 ## 结束
 - 按 `references/escalation.md` §4 收尾。

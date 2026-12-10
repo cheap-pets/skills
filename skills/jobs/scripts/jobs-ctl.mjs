@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // jobs-ctl — jobs 协议的确定性门禁脚本。退出码：0 通过 | 2 越权 | 3 结果缺失/不合规 | 4 brief 不合规 | 5 熔断（返工/接续上限）
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -8,13 +9,15 @@ import { fileURLToPath } from 'node:url';
 const SKILL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REWORK_MAX = Number(process.env.JOBS_REWORK_MAX) || 2;
 const RESUME_MAX = 2;
-const HARD_IGNORE = ['.jobs/', '.git/', 'node_modules/'];
+const HARD_IGNORE = ['.git/', 'node_modules/'];
 const DEFAULT_SOFT_IGNORE = ['dist/', 'build/', 'coverage/', '.next/', '.nuxt/', '.turbo/', '.cache/', '.vite/', '*.tsbuildinfo'];
+const VALID_SLOTS = ['primary', 'executor', 'peer'];
+const TASK_ID_RE = /^T\d{2,}-[A-Za-z0-9_-]+$/;
 const PROFILES = {
-  explore: { perm: 'readonly', isolation: 'inherit', slot: 'executor | primary' },
-  design:  { perm: 'readonly', isolation: 'inherit', slot: 'primary' },
-  exec:    { perm: 'scoped-write', isolation: 'inherit', slot: 'primary | executor' },
-  review:  { perm: 'readonly', isolation: 'blind', slot: 'peer' }
+  explore: { perm: 'readonly', isolation: 'inherit', defaultSlot: 'executor' },
+  design:  { perm: 'readonly', isolation: 'inherit', defaultSlot: 'primary' },
+  exec:    { perm: 'scoped-write', isolation: 'inherit', defaultSlot: 'primary' },
+  review:  { perm: 'readonly', isolation: 'blind', defaultSlot: 'peer' }
 };
 
 function die(msg, code = 1) {
@@ -37,12 +40,18 @@ function git(args, cwd = process.cwd()) {
   }
 }
 
+function getGitHead(root) {
+  const head = (git(['rev-parse', '--verify', 'HEAD'], root) || '').trim() || 'UNBORN';
+  const branch = (git(['symbolic-ref', '--short', 'HEAD'], root) || '').trim() || (head === 'UNBORN' ? 'UNBORN' : 'DETACHED');
+  return { head, branch };
+}
+
 function getGitBaseline(cwd = process.cwd()) {
   const root = (git(['rev-parse', '--show-toplevel'], cwd) || '').trim();
   if (!root) return { hasGit: false, label: 'no-git' };
-  const hash = (git(['rev-parse', '--short', 'HEAD'], root) || '').trim() || 'HEAD';
-  const branch = (git(['rev-parse', '--abbrev-ref', 'HEAD'], root) || '').trim() || 'detached';
-  return { hasGit: true, root, label: `${hash} @ ${branch}` };
+  const shortHash = (git(['rev-parse', '--short', 'HEAD'], root) || '').trim() || 'UNBORN';
+  const { branch } = getGitHead(root);
+  return { hasGit: true, root, label: `${shortHash} @ ${branch}` };
 }
 
 const norm = (p) => p.replace(/\\/g, '/').replace(/^\.\//, '');
@@ -71,16 +80,35 @@ function fileHash(root, rel) {
   const abs = path.join(root, rel);
   try {
     if (!fs.lstatSync(abs).isFile()) return 'MISSING';
+    return crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
   } catch {
     return 'MISSING';
   }
-  return (git(['hash-object', '--', abs], root) || '').trim() || 'EXISTS';
 }
 
-// 快照：路径 -> "状态:内容哈希"。使用 -z 与 quotePath=false，避免前导空格被吃掉、中文路径被转义。
+function walkTrackedDir(root, dirRel, files) {
+  const absDir = path.join(root, dirRel);
+  if (!fs.existsSync(absDir)) return;
+  let entries;
+  try {
+    entries = fs.readdirSync(absDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const ent of entries) {
+    const rel = norm(path.join(dirRel, ent.name));
+    if (ent.isDirectory()) walkTrackedDir(root, rel, files);
+    else if (ent.isFile() && !(rel in files)) files[rel] = `!!:${fileHash(root, rel)}`;
+  }
+}
+
+const isUntrackedOrAbsent = (entry) => !entry || entry.startsWith('??:');
+
+// 快照：记录 HEAD/分支 与 路径 -> "状态:内容哈希"。显式扫描 .jobs/ 以兼容 .gitignore。
 function captureSnapshot(cwd = process.cwd()) {
   const base = getGitBaseline(cwd);
-  if (!base.hasGit) return { hasGit: false, files: {} };
+  if (!base.hasGit) return { hasGit: false, head: '', branch: '', files: {} };
+  const { head, branch } = getGitHead(base.root);
   const raw = git(['-c', 'core.quotePath=false', 'status', '--porcelain', '-z', '-uall'], base.root) || '';
   const parts = raw.split('\0');
   const files = {};
@@ -96,10 +124,11 @@ function captureSnapshot(cwd = process.cwd()) {
     if (matchesIgnore(p, HARD_IGNORE)) continue;
     files[p] = `${xy}:${fileHash(base.root, p)}`;
   }
-  return { hasGit: true, root: base.root, files };
+  walkTrackedDir(base.root, '.jobs', files);
+  return { hasGit: true, root: base.root, head, branch, files };
 }
 
-// ---------- brief / summary 解析 ----------
+// ---------- brief / summary / task.json 解析 ----------
 function parseField(content, label) {
   const m = content.match(new RegExp(`^-\\s*${label}\\s*[:：]\\s*(.+)$`, 'm'));
   return m ? m[1].trim() : '';
@@ -125,6 +154,34 @@ function readStatusFile(file) {
   return { text, status: m ? m[1] : '', type: m && m[2] ? m[2].trim() : '', verdict: v ? v[1] : '' };
 }
 
+function readTaskMeta(taskDir) {
+  const f = path.join(taskDir, 'tmp', 'task.json');
+  if (!fs.existsSync(f)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(f, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function checkLockedFields(brief, taskMeta) {
+  const errs = [];
+  if (parseField(brief, '协议态') !== taskMeta.profile) {
+    errs.push(`协议态已被篡改（期望 ${taskMeta.profile}，来自 task.json 锁定基准）`);
+  }
+  if (parseField(brief, '权限') !== taskMeta.perm) {
+    errs.push(`权限必须为 ${taskMeta.perm}（锁定字段，不得改动）`);
+  }
+  if (parseField(brief, '隔离模式') !== taskMeta.isolation) {
+    errs.push(`隔离模式必须为 ${taskMeta.isolation}（锁定字段，不得改动）`);
+  }
+  const expectedRework = taskMeta.reworkOf || '无';
+  if (parseField(brief, '返工自') !== expectedRework) {
+    errs.push(`返工自必须为 ${expectedRework}（锁定字段，不得改动）`);
+  }
+  return errs;
+}
+
 function findTaskDir(tasksDir, idOrSlug) {
   if (!fs.existsSync(tasksDir)) return null;
   const id = (idOrSlug.match(/^T\d+/) || [''])[0];
@@ -135,9 +192,13 @@ function findTaskDir(tasksDir, idOrSlug) {
 function reworkDepth(tasksDir, taskDir, seen = new Set()) {
   if (seen.has(taskDir)) return 0;
   seen.add(taskDir);
-  const briefPath = path.join(taskDir, 'brief.md');
-  if (!fs.existsSync(briefPath)) return 0;
-  const parentId = (parseField(fs.readFileSync(briefPath, 'utf8'), '返工自').match(/T\d+/) || [''])[0];
+  const meta = readTaskMeta(taskDir);
+  let parentId = meta && meta.reworkOf ? meta.reworkOf : '';
+  if (!parentId) {
+    const briefPath = path.join(taskDir, 'brief.md');
+    if (!fs.existsSync(briefPath)) return 0;
+    parentId = (parseField(fs.readFileSync(briefPath, 'utf8'), '返工自').match(/T\d+/) || [''])[0];
+  }
   if (!parentId) return 0;
   const parentDir = findTaskDir(tasksDir, parentId);
   return parentDir ? 1 + reworkDepth(tasksDir, parentDir, seen) : 1;
@@ -148,24 +209,46 @@ const readCount = (f) => (fs.existsSync(f) ? Number(fs.readFileSync(f, 'utf8').t
 // ---------- 命令 ----------
 function cmdInstall(args) {
   let targetDir = process.env.JOBS_AGENTS_DIR || '';
-  for (let i = 0; i < args.length; i++) if (args[i] === '--target' && args[i + 1]) targetDir = args[++i];
+  let force = false;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--target' && args[i + 1]) targetDir = args[++i];
+    else if (args[i] === '--force') force = true;
+  }
   if (!targetDir) die('请通过 --target <subagents_dir> 或环境变量 JOBS_AGENTS_DIR 指定安装目标目录');
   const workerPath = path.join(SKILL_DIR, 'protocol', 'worker.md');
   if (!fs.existsSync(workerPath)) die(`缺少协议文件: ${workerPath}`);
   const workerBody = fs.readFileSync(workerPath, 'utf8').trim();
-  fs.mkdirSync(targetDir, { recursive: true });
   const slotsDir = path.join(SKILL_DIR, 'slots');
-  for (const file of fs.readdirSync(slotsDir).filter((f) => f.endsWith('.md'))) {
+  const slotFiles = fs.readdirSync(slotsDir).filter((f) => f.endsWith('.md'));
+
+  for (const file of slotFiles) {
     const src = fs.readFileSync(path.join(slotsDir, file), 'utf8');
-    const baked = src.replace(
+    if (!src.includes('<!-- WORKER_PROTOCOL_START -->') || !src.includes('<!-- WORKER_PROTOCOL_END -->')) {
+      die(`源槽位文件缺少 WORKER_PROTOCOL_START/END 占位标记: ${file}`);
+    }
+  }
+
+  fs.mkdirSync(targetDir, { recursive: true });
+  for (const file of slotFiles) {
+    const src = fs.readFileSync(path.join(slotsDir, file), 'utf8');
+    let baked = src.replace(
       /<!-- WORKER_PROTOCOL_START -->[\s\S]*?<!-- WORKER_PROTOCOL_END -->/,
       () => `<!-- WORKER_PROTOCOL_START -->\n${workerBody}\n<!-- WORKER_PROTOCOL_END -->`
     );
     const dest = path.join(targetDir, file);
+    let keptModel = false;
+    if (!force && fs.existsSync(dest)) {
+      const existing = fs.readFileSync(dest, 'utf8');
+      const m = existing.match(/^model:\s*.+$/m);
+      if (m && /^model:\s*.+$/m.test(baked)) {
+        baked = baked.replace(/^model:\s*.+$/m, () => m[0]);
+        keptModel = true;
+      }
+    }
     fs.writeFileSync(dest, baked, 'utf8');
-    console.log(`[jobs-ctl] 已烘焙并安装槽位: ${dest}`);
+    console.log(`[jobs-ctl] 已烘焙并安装槽位: ${dest}${keptModel ? '（已保留本地 model 配置）' : ''}`);
   }
-  console.log('[jobs-ctl] 提示: 请按宿主可用模型调整安装副本的 model（primary/peer 取强模型，executor 取快速模型），源文件不改。');
+  console.log('[jobs-ctl] 提示: 可按宿主可用模型调整安装副本的 model（primary/peer 取强模型，executor 取快速模型）；重复 install 默认保留本地 model，加 --force 可整文件覆写。');
 }
 
 function cmdInit(args) {
@@ -200,7 +283,7 @@ function cmdInit(args) {
     ''
   ].join('\n'), 'utf8');
   fs.writeFileSync(path.join(absJob, 'decisions.md'), '# 关键决策与人工确认\n\n', 'utf8');
-  fs.writeFileSync(path.join(absJob, 'ignore.txt'), '# 越权校验忽略项（每行一个路径前缀，或 *.ext 后缀）；用于测试/构建产生的未跟踪产物\n', 'utf8');
+  fs.writeFileSync(path.join(absJob, 'ignore.txt'), '# 越权校验忽略项（每行一个路径前缀，或 *.ext 后缀）；仅用于测试/构建产生的未跟踪产物\n', 'utf8');
   fs.writeFileSync(path.join(absJob, 'run.log'), '', 'utf8');
   appendLog(absJob, 'JOB_INIT', `workflow=${workflow} baseline=${base.label}`);
   console.log(`[jobs-ctl] Job 初始化完成: ${absJob} (流程: ${workflow}, 基线: ${base.label})`);
@@ -209,17 +292,40 @@ function cmdInit(args) {
 
 function cmdTaskInit(args) {
   const [jobDir, taskSlug] = args;
-  if (!jobDir || !taskSlug) die('用法: jobs-ctl.mjs task-init <job_dir> <Txx-slug> [--profile explore|design|exec|review] [--rework-of <Txx>]');
+  if (!jobDir || !taskSlug) {
+    die('用法: jobs-ctl.mjs task-init <job_dir> <Txx-slug> [--profile explore|design|exec|review] [--slot primary|executor|peer] [--rework-of <Txx>] [--parallel] [--force]');
+  }
+  if (!TASK_ID_RE.test(taskSlug)) {
+    die(`非法 Task ID: ${taskSlug}（须匹配 ^T\\d{2,}-[A-Za-z0-9_-]+$，禁止包含路径分隔符或 ..）`);
+  }
+
   let profile = 'explore';
+  let slotArg = '';
   let reworkOf = '';
+  let parallel = false;
+  let force = false;
   for (let i = 2; i < args.length; i++) {
     if (args[i] === '--profile' && args[i + 1]) profile = args[++i];
+    else if (args[i] === '--slot' && args[i + 1]) slotArg = args[++i];
     else if (args[i] === '--rework-of' && args[i + 1]) reworkOf = args[++i];
+    else if (args[i] === '--parallel') parallel = true;
+    else if (args[i] === '--force') force = true;
   }
   if (!PROFILES[profile]) die(`未知 profile: ${profile}（可选: ${Object.keys(PROFILES).join(', ')}）`);
 
+  const meta = PROFILES[profile];
+  const slot = slotArg || meta.defaultSlot;
+  if (!VALID_SLOTS.includes(slot)) die(`未知槽位: ${slot}（可选: ${VALID_SLOTS.join(', ')}）`);
+  if (profile === 'review' && slot !== 'peer') die('review 协议态必须使用 peer 槽位');
+  if (parallel && meta.perm !== 'readonly') die('exec 任务严禁使用 --parallel');
+
   const absJob = path.resolve(jobDir);
   const tasksDir = path.join(absJob, 'tasks');
+  const taskDir = path.join(tasksDir, taskSlug);
+  if (fs.existsSync(taskDir) && !force) {
+    die(`Task 已存在，拒绝覆盖原始快照: ${taskSlug}（接续请用 resume，显式重建请加 --force）`);
+  }
+
   let parentId = '';
   if (reworkOf) {
     const parentDir = findTaskDir(tasksDir, reworkOf);
@@ -233,54 +339,71 @@ function cmdTaskInit(args) {
     }
   }
 
-  const taskDir = path.join(tasksDir, taskSlug);
   fs.mkdirSync(path.join(taskDir, 'tmp'), { recursive: true });
-  const meta = PROFILES[profile];
-  const briefPath = path.join(taskDir, 'brief.md');
-  if (!fs.existsSync(briefPath)) {
-    fs.writeFileSync(briefPath, [
-      `# ${taskSlug}`,
-      `- 协议态: ${profile}`,
-      `- 槽位: ${meta.slot}`,
-      `- 权限: ${meta.perm}`,
-      `- 隔离模式: ${meta.isolation}`,
-      `- 范围: ${meta.perm === 'readonly' ? '仅本 Task 目录与 knowledge/' : '<只写路径，逗号分隔；严禁全仓；说明写到职责边界>'}`,
-      '- 外部角色(role_ref): 无',
-      '- 前置任务: 无',
-      `- 返工自: ${parentId || '无'}`,
-      '- 参考输入: 无',
-      '- 目标: <一句话明确目标>',
-      '- 职责边界: 做什么 / 明确不做什么',
-      '- 完成判据: <可逐条核对的验收条件>',
-      '- 验证命令: 无',
-      ''
-    ].join('\n'), 'utf8');
-  }
-  const progressPath = path.join(taskDir, 'progress.md');
-  if (!fs.existsSync(progressPath)) {
-    fs.writeFileSync(progressPath, `STATUS: RUNNING\n- [${nowISO()}] Task initialized (profile=${profile})\n`, 'utf8');
-  }
+  fs.writeFileSync(path.join(taskDir, 'brief.md'), [
+    `# ${taskSlug}`,
+    `- 协议态: ${profile}`,
+    `- 槽位: ${slot}`,
+    `- 权限: ${meta.perm}`,
+    `- 隔离模式: ${meta.isolation}`,
+    `- 范围: ${meta.perm === 'readonly' ? '仅本 Task 目录与 knowledge/' : '<只写路径，逗号分隔；严禁全仓；说明写到职责边界>'}`,
+    '- 外部角色(role_ref): 无',
+    '- 前置任务: 无',
+    `- 返工自: ${parentId || '无'}`,
+    '- 参考输入: 无',
+    '- 目标: <一句话明确目标>',
+    '- 职责边界: 做什么 / 明确不做什么',
+    '- 完成判据: <可逐条核对的验收条件>',
+    '- 验证命令: 无',
+    ''
+  ].join('\n'), 'utf8');
+
+  fs.writeFileSync(path.join(taskDir, 'progress.md'), `STATUS: RUNNING\n- [${nowISO()}] Task initialized (profile=${profile}, slot=${slot})\n`, 'utf8');
+  fs.writeFileSync(path.join(taskDir, 'tmp', 'task.json'), JSON.stringify({
+    taskSlug,
+    profile,
+    perm: meta.perm,
+    isolation: meta.isolation,
+    slot,
+    reworkOf: parentId,
+    parallel
+  }, null, 2), 'utf8');
+
+  appendLog(absJob, force ? 'TASK_REINIT' : 'TASK_INIT', `${taskSlug} profile=${profile} slot=${slot}${parentId ? ' rework-of=' + parentId : ''}${parallel ? ' parallel=true' : ''}`);
   fs.writeFileSync(path.join(taskDir, 'tmp', 'snap-pre.json'), JSON.stringify(captureSnapshot(), null, 2), 'utf8');
-  appendLog(absJob, 'TASK_INIT', `${taskSlug} profile=${profile}${parentId ? ' rework-of=' + parentId : ''}`);
-  console.log(`[jobs-ctl] Task 已初始化: ${taskDir} (profile=${profile}${parentId ? ', 返工自 ' + parentId : ''}, snap-pre 已采集)`);
+  console.log(`[jobs-ctl] Task 已初始化: ${taskDir} (profile=${profile}, slot=${slot}${parentId ? ', 返工自 ' + parentId : ''}${parallel ? ', parallel' : ''}, snap-pre 已采集)`);
 }
 
-// 派发前检查 brief：必填、范围、锁定字段、盲审隔离、≤20 行
+// 派发前检查 brief：必填、范围、锁定字段（对照 task.json）、单槽位、盲审隔离、≤20 行；通过后刷新最终 snap-pre.json
 function cmdCheckBrief(args) {
   const [jobDir, taskSlug] = args;
   if (!jobDir || !taskSlug) die('用法: jobs-ctl.mjs check-brief <job_dir> <Txx-slug>');
   const absJob = path.resolve(jobDir);
-  const briefPath = path.join(absJob, 'tasks', taskSlug, 'brief.md');
+  const taskDir = path.join(absJob, 'tasks', taskSlug);
+  const briefPath = path.join(taskDir, 'brief.md');
   if (!fs.existsSync(briefPath)) die(`缺少 brief.md: ${briefPath}`, 4);
+
   const brief = fs.readFileSync(briefPath, 'utf8');
+  const taskMeta = readTaskMeta(taskDir);
   const errs = [];
-  const profile = parseField(brief, '协议态');
+
+  if (!taskMeta) {
+    errs.push('缺少 tmp/task.json 元数据基准，请通过 task-init 创建任务');
+  } else {
+    errs.push(...checkLockedFields(brief, taskMeta));
+  }
+
+  const profile = taskMeta ? taskMeta.profile : parseField(brief, '协议态');
   const meta = PROFILES[profile];
   if (!meta) errs.push(`协议态非法: ${profile || '(空)'}`);
-  else {
-    if (parseField(brief, '权限') !== meta.perm) errs.push(`权限必须为 ${meta.perm}（模板锁定字段，不得改动）`);
-    if (parseField(brief, '隔离模式') !== meta.isolation) errs.push(`隔离模式必须为 ${meta.isolation}（模板锁定字段，不得改动）`);
+
+  const slot = parseField(brief, '槽位');
+  if (!VALID_SLOTS.includes(slot)) {
+    errs.push(`「槽位」须为单一确定值（${VALID_SLOTS.join(' / ')}），当前: ${slot || '(空)'}`);
+  } else if (profile === 'review' && slot !== 'peer') {
+    errs.push('review 协议态的「槽位」必须为 peer');
   }
+
   for (const label of ['目标', '完成判据']) {
     const v = parseField(brief, label);
     if (!v || v.startsWith('<')) errs.push(`「${label}」未填写`);
@@ -298,17 +421,23 @@ function cmdCheckBrief(args) {
   }
   const lines = brief.split(/\r?\n/).filter((l) => l.trim()).length;
   if (lines > 20) errs.push(`brief 共 ${lines} 行，超过 20 行（长内容写入 input.md）`);
+
   if (errs.length) {
     console.error(`[jobs-ctl] CHECK-BRIEF FAIL: ${taskSlug}`);
     errs.forEach((e) => console.error(`  - ${e}`));
     process.exit(4);
   }
-  console.log(`[jobs-ctl] CHECK-BRIEF PASS: ${taskSlug}`);
+
+  appendLog(absJob, 'CHECK_BRIEF_PASS', taskSlug);
+  fs.writeFileSync(path.join(taskDir, 'tmp', 'snap-pre.json'), JSON.stringify(captureSnapshot(), null, 2), 'utf8');
+  console.log(`[jobs-ctl] CHECK-BRIEF PASS: ${taskSlug}（snap-pre 已更新）`);
 }
 
 function cmdVerify(args) {
-  const [jobDir, taskSlug] = args;
-  if (!jobDir || !taskSlug) die('用法: jobs-ctl.mjs verify <job_dir> <Txx-slug>');
+  const syncIgnore = args.includes('--sync-ignore');
+  const pos = args.filter((a) => !a.startsWith('--'));
+  const [jobDir, taskSlug] = pos;
+  if (!jobDir || !taskSlug) die('用法: jobs-ctl.mjs verify <job_dir> <Txx-slug> [--sync-ignore]');
   const absJob = path.resolve(jobDir);
   const taskDir = path.join(absJob, 'tasks', taskSlug);
   const briefPath = path.join(taskDir, 'brief.md');
@@ -317,11 +446,15 @@ function cmdVerify(args) {
   if (!fs.existsSync(snapPrePath)) die(`缺少派发前快照: ${snapPrePath}`);
 
   const brief = fs.readFileSync(briefPath, 'utf8');
-  const profile = parseField(brief, '协议态');
-  const perm = parseField(brief, '权限') || 'readonly';
+  const taskMeta = readTaskMeta(taskDir);
+  const profile = taskMeta ? taskMeta.profile : parseField(brief, '协议态');
+  const perm = taskMeta ? taskMeta.perm : (parseField(brief, '权限') || 'readonly');
+  const parallel = Boolean(taskMeta && taskMeta.parallel);
   const allowed = parseScopeList(parseField(brief, '范围'));
 
-  // 结果完整性：summary.md 存在、STATUS 合法、BLOCKED 带类型、review DONE 带 VERDICT
+  const lockedViolations = taskMeta ? checkLockedFields(brief, taskMeta) : [];
+
+  // 结果完整性：summary.md 存在、STATUS 合法、BLOCKED 带类型、review DONE 带 VERDICT、非 exec DONE 带非空 output.md
   const problems = [];
   const sum = readStatusFile(path.join(taskDir, 'summary.md'));
   if (!sum) problems.push('summary.md 缺失（子智能体未完成或中断）');
@@ -329,6 +462,12 @@ function cmdVerify(args) {
     if (!sum.status || sum.status === 'RUNNING') problems.push('summary.md 缺少合法 STATUS（DONE|PARTIAL|BLOCKED）');
     if (sum.status === 'BLOCKED' && !sum.type) problems.push('BLOCKED 必须带类型：BLOCKED(超范围|设计缺口|前提不成立|需确认)');
     if (profile === 'review' && sum.status === 'DONE' && !sum.verdict) problems.push('review 的 summary.md 缺少 VERDICT: PASS|REJECT');
+    if (sum.status === 'DONE' && ['explore', 'design', 'review'].includes(profile)) {
+      const outputPath = path.join(taskDir, 'output.md');
+      if (!fs.existsSync(outputPath) || !fs.readFileSync(outputPath, 'utf8').trim()) {
+        problems.push(`${profile} 任务 STATUS=DONE 时必须产出非空 output.md`);
+      }
+    }
   }
   const statusText = sum && sum.status ? `${sum.status}${sum.type ? '(' + sum.type + ')' : ''}` : 'UNKNOWN';
   const verdictText = sum && sum.verdict ? sum.verdict : '-';
@@ -342,29 +481,65 @@ function cmdVerify(args) {
   };
 
   if (!snapPre.hasGit || !snapPost.hasGit) {
+    if (lockedViolations.length) {
+      appendLog(absJob, 'VERIFY_FAIL', `${taskSlug} locked=${lockedViolations.length}`);
+      console.error('[jobs-ctl] VERIFY FAIL: 检测到锁定字段被篡改！');
+      lockedViolations.forEach((v) => console.error(`  - ${v}`));
+      process.exit(2);
+    }
     appendLog(absJob, 'VERIFY_NOGIT', `${taskSlug} status=${statusText}`);
     if (problems.length) failProblems();
     console.log(`[jobs-ctl] VERIFY PASS (DEGRADED: no-git，未做越权检查): ${taskSlug} | ${profile} | STATUS=${statusText} | VERDICT=${verdictText}`);
     return;
   }
 
+  const gitViolations = [];
+  if ((snapPre.head && snapPost.head && snapPre.head !== snapPost.head) ||
+      (snapPre.branch && snapPost.branch && snapPre.branch !== snapPost.branch)) {
+    gitViolations.push(`Git HEAD/分支发生非预期变更（派发前 ${snapPre.head}@${snapPre.branch} -> 当前 ${snapPost.head}@${snapPost.branch}）`);
+  }
+
   const root = snapPost.root;
-  const rel = (p) => path.relative(root, p).replace(/\\/g, '/');
-  const exempt = [rel(taskDir), rel(path.join(absJob, 'knowledge'))];
+  const rel = (p) => norm(path.relative(root, p));
+  if (syncIgnore) {
+    const ignoreRel = rel(path.join(absJob, 'ignore.txt'));
+    const prevEntry = snapPre.files[ignoreRel] || '!!:MISSING';
+    snapPre.files[ignoreRel] = `${prevEntry.slice(0, 2)}:${fileHash(root, ignoreRel)}`;
+    fs.writeFileSync(snapPrePath, JSON.stringify(snapPre, null, 2), 'utf8');
+  }
+  const taskRel = rel(taskDir);
+  const knowRel = rel(path.join(absJob, 'knowledge'));
   const ignore = loadIgnore(absJob);
   const changed = [];
+
   for (const k of new Set([...Object.keys(snapPre.files), ...Object.keys(snapPost.files)])) {
-    if (snapPre.files[k] !== snapPost.files[k] && !matchesIgnore(k, ignore) && !matchesIgnore(k, exempt)) changed.push(k);
+    const preVal = snapPre.files[k];
+    const postVal = snapPost.files[k];
+    if (preVal === postVal) continue;
+    if (isUnderAllowedScope(k, [taskRel])) continue;
+    if (isUnderAllowedScope(k, [knowRel])) {
+      if (!parallel || preVal === undefined) continue;
+    }
+    if (matchesIgnore(k, ignore) && isUntrackedOrAbsent(preVal) && isUntrackedOrAbsent(postVal)) continue;
+    changed.push(k);
   }
   changed.sort();
   fs.writeFileSync(path.join(taskDir, 'tmp', 'changed.txt'), changed.join('\n') + (changed.length ? '\n' : ''), 'utf8');
 
   const violations = changed.filter((f) => (perm === 'scoped-write' ? !isUnderAllowedScope(f, allowed) : true));
-  if (violations.length) {
-    appendLog(absJob, 'VERIFY_FAIL', `${taskSlug} violations=${violations.length}`);
-    console.error('[jobs-ctl] VERIFY FAIL: 检测到越权修改！');
-    violations.forEach((v) => console.error(`  - ${v} (${perm === 'readonly' ? 'readonly 模式下禁止改动' : '超出 brief.md 声明范围'})`));
-    console.error(`  若确为测试/构建产物：把路径前缀追加到 ${path.join(absJob, 'ignore.txt')} 后重跑 verify；否则不采信本次结果，按 references/escalation.md 呈报用户（调度者不自行 checkout）。`);
+  const totalViolations = lockedViolations.length + gitViolations.length + violations.length;
+  if (totalViolations) {
+    appendLog(absJob, 'VERIFY_FAIL', `${taskSlug} violations=${totalViolations}`);
+    console.error('[jobs-ctl] VERIFY FAIL: 检测到越权或非法变更！');
+    lockedViolations.forEach((v) => console.error(`  - [锁定字段] ${v}`));
+    gitViolations.forEach((v) => console.error(`  - [Git 历史] ${v}`));
+    violations.forEach((v) => {
+      const reason = isUnderAllowedScope(v, [knowRel]) && parallel
+        ? '并行模式下禁止修改既有 knowledge/ 文件'
+        : perm === 'readonly' ? 'readonly 模式下禁止改动' : '超出 brief.md 声明范围';
+      console.error(`  - ${v} (${reason})`);
+    });
+    console.error(`  若确为未跟踪的测试/构建产物：把路径前缀追加到 ${path.join(absJob, 'ignore.txt')} 后运行 verify --sync-ignore 重验；已跟踪文件、.jobs/ 篡改或 HEAD 变更不可静默豁免，按 references/escalation.md 呈报用户（调度者不自行 checkout）。`);
     if (problems.length) problems.forEach((p) => console.error(`  - 另: ${p}`));
     process.exit(2);
   }
@@ -390,6 +565,20 @@ function cmdResume(args) {
   }
   fs.writeFileSync(f, String(n + 1), 'utf8');
   appendLog(absJob, 'RESUME', `${taskSlug} ${n + 1}/${RESUME_MAX}`);
+
+  // 同步刷新 snap-pre.json 中本脚本写入的 run.log 哈希，避免下次 verify 误报
+  const snapPrePath = path.join(taskDir, 'tmp', 'snap-pre.json');
+  if (fs.existsSync(snapPrePath)) {
+    const snapPre = JSON.parse(fs.readFileSync(snapPrePath, 'utf8'));
+    if (snapPre.hasGit && snapPre.root) {
+      const runLogRel = norm(path.relative(snapPre.root, path.join(absJob, 'run.log')));
+      const prevEntry = snapPre.files[runLogRel] || '!!:MISSING';
+      const prefix = prevEntry.slice(0, 2);
+      snapPre.files[runLogRel] = `${prefix}:${fileHash(snapPre.root, runLogRel)}`;
+      fs.writeFileSync(snapPrePath, JSON.stringify(snapPre, null, 2), 'utf8');
+    }
+  }
+
   console.log(`[jobs-ctl] RESUME ${n + 1}/${RESUME_MAX}: ${taskSlug}（沿用原目录与 snap-pre，派发新实例并在追加约束注明「接续」）`);
 }
 
@@ -406,13 +595,15 @@ function cmdStatus(args) {
   for (const d of dirs) {
     const tDir = path.join(tasksDir, d);
     const brief = fs.existsSync(path.join(tDir, 'brief.md')) ? fs.readFileSync(path.join(tDir, 'brief.md'), 'utf8') : '';
+    const meta = readTaskMeta(tDir);
     const sum = readStatusFile(path.join(tDir, 'summary.md'));
     const prog = readStatusFile(path.join(tDir, 'progress.md'));
     const src = sum ? 'summary.md' : prog ? 'progress.md' : 'none';
     const cur = sum || prog;
     const status = cur && cur.status ? `${cur.status}${cur.type ? '(' + cur.type + ')' : ''}` : 'UNKNOWN';
     const resume = readCount(path.join(tDir, 'tmp', 'resume.count'));
-    console.log(`  - ${d}: ${parseField(brief, '协议态') || '?'} ${status} | VERDICT=${sum && sum.verdict ? sum.verdict : '-'} | rework=${reworkDepth(tasksDir, tDir)} | resume=${resume} (from ${src})`);
+    const prof = (meta && meta.profile) || parseField(brief, '协议态') || '?';
+    console.log(`  - ${d}: ${prof} ${status} | VERDICT=${sum && sum.verdict ? sum.verdict : '-'} | rework=${reworkDepth(tasksDir, tDir)} | resume=${resume} (from ${src})`);
     if (!sum || ['RUNNING', 'PARTIAL', 'UNKNOWN'].includes(status)) open.push(d);
   }
   if (open.length) console.log(`未完成/待接续: ${open.join(', ')}`);

@@ -3,12 +3,12 @@
 仅在**中断、门禁失败、硬停点或收尾**时加载。
 
 ## 1. 接续与重派
-- **触发**：返回 `PARTIAL`；`verify` exit 3（无 `summary.md` / 格式不合规）；恢复旧 Job 见 `RUNNING` 任务。
-- **步骤**：① 先 `verify`（中断的 exec 可能已越权，exit 2 则走 §2）；② `jobs-ctl.mjs resume <job_dir> <Txx-slug>`（计数，第 3 次 exit 5 熔断）；③ 派发**全新实例**，沿用原 Task 目录，**不重跑 `task-init`**（保留 `snap-pre.json`），追加约束写 `接续`。
+- **触发**：返回 `PARTIAL`；`verify` exit 3（无 `summary.md` / `DONE` 缺非空 `output.md` / 格式不合规）；恢复旧 Job 见 `RUNNING` 任务。
+- **步骤**：① 先 `verify`（中断的 exec 可能已越权，exit 2 则走 §2）；② `jobs-ctl.mjs resume <job_dir> <Txx-slug>`（计数，第 3 次 exit 5 熔断）；③ 派发**全新实例**，沿用原 Task 目录，**不重跑 `task-init`**（保留 `snap-pre.json` 与 `task.json`），追加约束写 `接续`。
 - **格式不合规 / 调用失败**：先重派一次并指出问题；仍失败则停下汇报，调度者严禁代做。模型限流/过载不计入重派，稍后重试并告知用户。
 
 ## 2. 不可跳过的硬停点（暂停并呈报现状与选项；同一时点的问题合并为一次提问）
-1. **越权（`verify` exit 2）**：列出文件清单。若是测试/构建产物 → 追加到 `ignore.txt` 后重跑；否则让用户选「放宽范围并记入 `decisions.md`」「派新 Task 清理」「用户手动还原」。调度者不自行 `git checkout`。
+1. **越权（`verify` exit 2）**：列出违规清单（含越权路径、`.jobs/` 篡改、`HEAD`/分支变更或锁定字段篡改）。若确为**未跟踪的**测试/构建产物 → 追加到 `ignore.txt` 后重跑 `verify --sync-ignore`；若涉及已跟踪文件变更、`HEAD` 变化或锁定字段篡改，严禁通过 `ignore.txt` 静默豁免，须让用户选「放宽范围并记入 `decisions.md`」「派新 Task 清理」「用户手动还原」。调度者不自行 `git checkout`。
 2. **需求歧义或设计分支**影响核心接口、数据结构、跨模块边界：先由用户拍板，再记 `decisions.md`。
 3. **`BLOCKED(需确认)` / 破坏性或高危操作**：删数据、改生产配置、装核心依赖、改范围外关键文件。
 4. **熔断（exit 5）**：返工或接续上限耗尽。统一三选一：① `追加 <n>`（记入 `decisions.md`；之后的 `task-init` 以 `JOBS_REWORK_MAX=<新上限>` 为前缀运行）；② `接受当前结果`（遗留问题记入 `decisions.md`，进入下一阶段或收尾）；③ `终止`（保留产物并收尾）。
