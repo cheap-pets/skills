@@ -149,15 +149,15 @@ node skills/dev-pipeline/scripts/pipeline-ctl.mjs install --target <宿主的 su
 
 ### jobs
 
-领域可扩展的子智能体调度协议层——dev-pipeline 与 outsource 的合并重构。激活后主智能体只做调度（拆解、派发、门禁、流转），不亲自探索、设计、改代码或跑验证。
+子智能体调度协议层（面向软件研发）——dev-pipeline 与 outsource 的合并重构。激活后主智能体只做调度（拆解、派发、验权、流转），不亲自探索、设计、改代码或跑验证。
 
-适用：一次对话装不下的多阶段协作任务；主要面向软件研发，也可通过 `role_ref` 扩展到其他文件型工作。
+适用：一次对话装不下的多阶段协作任务。
 触发：仅手动激活（用户点名 jobs / 子智能体调度）；未点名不启用。
 
-- 4 协议态（`explore` / `design` / `exec` / `review`）+ 精简默认基线，不绑定领域；行业方法论经 `role_ref` 外部注入。
-- 调度者零直改、零拷贝交接（只看 ≤5 行回传 + 门禁输出）；Worker 0 轮启动开销（协议烘焙进槽位、brief 内联派发）。
-- `jobs-ctl.mjs` 门禁：brief 一次性封存、快照差集越权检测（fail-closed）、返工 / 接续熔断；与 dev-pipeline / outsource 运行时互斥。
-- 产物沉淀在 `.jobs/`：任务简报、进度、总结与跨任务可复用知识，中断可接续。
+- 4 协议态（`explore` / `design` / `exec` / `review`）+ 精简默认基线；专门方法论经 `--role` 注入。
+- 调度者零直改、零拷贝：每个 Task 只需 `task-init` → 派发（只传 Task 目录路径）→ `verify` 三步，子智能体回传 1 行。
+- `jobs-ctl.mjs`：一步生成 brief 并记录范围、做派发前快照；返回后 diff 检测越权；返工链熔断；`report` 生成收尾骨架。
+- 知识沉淀交给项目知识库（如 project-knowledge），`init --allow` 放行其目录；Job 产物（简报、交付物、总结）在 `.jobs/`。
 
 **安装子智能体**——3 个槽位子智能体需安装到宿主的 subagents 定义目录（`install` 会把 Worker 协议烘焙进槽位）：
 

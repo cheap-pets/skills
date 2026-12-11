@@ -1,21 +1,24 @@
 # 预设流程：plan-review（方案独立盲审）
 
-适用：用户已有设计方案、技术规格、商业计划或评审材料，只需独立盲审并按需修订。
+适用：用户已有设计方案、技术规格或评审材料，只需独立盲审并按需修订。
 
 ## 前置
-- `node <skill_dir>/scripts/jobs-ctl.mjs init <job_dir> --workflow plan-review`。
-- 待审方案路径写入 `brief.md` 的「参考输入」（大段材料写 `input.md`）。
+
+- `jobs-ctl init <job_dir> --workflow plan-review`；待审方案路径放进 `--refs`（大段材料用 `--input -`）。
 
 ## 阶段与状态转移表
 
-| 阶段 | 协议态（默认槽位） | 读 | 写 | 返回/事件 -> 下一步 | 计数与上限 | 耗尽去向 |
-|---|---|---|---|---|---|---|
-| `S1` 补探（可选） | `explore` (`executor`) | 待审方案引用的上下文 | 本轮 explore 的 `output.md` | `DONE` -> `S2` | `resume <= 2` | 停点汇报 |
-| `S2` 独立盲审 | `review` (`peer`, `blind`) | 最新待审方案（首轮为原方案，修订后为最新 `S3` design 的 `output.md`）+ 最新 explore 的 `output.md`（如有） | 本轮 review 的 `output.md`, `VERDICT` | `PASS` -> 结束；`REJECT` 且仅评审 -> 结束汇报；`REJECT` 且需修订 -> 询问用户后转 `S3` | 同 `S3` | 停点升级 |
-| `S3` 方案修订 | `design` (`primary`) | 上轮待审方案 + 本轮 `review` 的 `output.md` | 本轮 design 的 `output.md`（修订版） | `DONE` -> `S2`（派**新** `peer` 实例复核本轮最新修订版） | 修订链 `返工 <= 2`：首次修订 `--rework-of` 指向触发它的 `review`，之后指向上一次最新修订 design | 停点升级 |
+| 阶段 | 协议态（槽位） | 输入 | 返回 → 下一步 |
+|---|---|---|---|
+| `S1` 补探（可选） | `explore` (`executor`) | 待审方案引用的上下文 | `DONE` → `S2` |
+| `S2` 独立盲审 | `review` (`peer`) | 最新待审方案（首轮为原方案，修订后为最新 design 的 `output.md`）+ 最新 explore 的 `output.md`（如有） | `PASS` → 结束；`REJECT` 且仅评审 → 结束汇报；`REJECT` 且需修订 → 询问用户后转 `S3` |
+| `S3` 方案修订 | `design` (`primary`) | 上轮待审方案 + 本轮 review 的 `output.md` | `DONE` → `S2`（派新 `peer` 实例复核最新修订版） |
 
 ## 检查点与特殊规则
-- 需多维度独立评审（如架构 + 安全）时，`S2` 可并行多个 `review`（带 `--parallel` 并注明 `并行`），绑定不同 `role_ref`。
+
+- 首次修订时仓库里还没有 design，`--rework` 自动以最新 Task（触发它的 review）为父；之后以上一次修订为父，最多 2 次，超限 exit 5。
+- 需多维度独立评审（如架构 + 安全）时，`S2` 可并行多个 review（注明 `并行`，`--role` 不同）。
 
 ## 结束
+
 - 汇总最终 `VERDICT`、分级问题清单与最新修订稿路径（如有）。
