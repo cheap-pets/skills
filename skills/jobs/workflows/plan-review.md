@@ -8,11 +8,11 @@
 
 ## 阶段与状态转移表
 
-| 阶段 | 协议态（槽位） | 输入 | 返回 → 下一步 |
+| 阶段 | 协议态（默认槽位） | 输入 | 返回 → 下一步 |
 |---|---|---|---|
 | `S1` 补探（可选） | `explore` (`executor`) | 待审方案引用的上下文 | `DONE` → `S2` |
 | `S2` 独立盲审 | `review` (`peer`) | 最新待审方案（首轮为原方案，修订后为最新 design 的 `output.md`）+ 最新 explore 的 `output.md`（如有） | `PASS` → 结束；`REJECT` 且仅评审 → 结束汇报；`REJECT` 且需修订 → 询问用户后转 `S3` |
-| `S3` 方案修订 | `design` (`primary`) | 上轮待审方案 + 本轮 review 的 `output.md` | `DONE` → `S2`（派新 `peer` 实例复核最新修订版） |
+| `S3` 方案修订 | `design` (`primary`) | 上轮待审方案 + 本轮 review 的 `output.md` | `DONE` → `S2`（派新的独立子智能体实例复核最新修订版） |
 
 ## 检查点与特殊规则
 

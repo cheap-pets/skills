@@ -9,7 +9,7 @@
 
 ## 阶段与状态转移表
 
-| 阶段 | 协议态（槽位） | 输入 | 返回 → 下一步 |
+| 阶段 | 协议态（默认槽位） | 输入 | 返回 → 下一步 |
 |---|---|---|---|
 | `S1` 只读定位 | `explore` (`primary` / `executor`) | 复现 input + 目标上下文；`建议范围` 写入 summary | 根因唯一且范围明确 → `S2`；多个互斥根因/需改公共契约 → 停点确认 |
 | `S2` 限权修复 | `exec` (`primary`) | 最新被接受的 explore `output.md` + `--scope-from` 该 explore | `DONE` → `S3`；exit 2 → 停点；`BLOCKED(前提不成立)` → `S1`（explore `--rework`，refs 含 `Txx:summary.md` 指向本轮 exec；重新定位后再 exec `--rework`）；其余 `BLOCKED` → 停点 |

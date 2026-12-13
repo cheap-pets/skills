@@ -73,6 +73,27 @@ test('task-init: 一步生成 brief、task.json、pre.json，并刷新 INDEX', (
   assert.match(fs.readFileSync(path.join(repo, JOB, 'INDEX.md'), 'utf8'), /\| T01 \| explore \| executor \|/);
 });
 
+test('task-init: 自定义槽位名称原样保留，不改变 profile', () => {
+  const repo = setup();
+  const r = ctl(repo, taskArgs('T01-r', 'review', ['--slot', 'my-reviewer.v2']));
+  assert.equal(r.code, 0, r.out);
+  const meta = JSON.parse(fs.readFileSync(path.join(taskDir(repo, 'T01-r'), 'task.json'), 'utf8'));
+  assert.equal(meta.slot, 'my-reviewer.v2');
+  assert.equal(meta.profile, 'review');
+  assert.match(fs.readFileSync(path.join(repo, JOB, 'INDEX.md'), 'utf8'), /\| T01 \| review \| my-reviewer\.v2 \|/);
+});
+
+test('task-init: 内置槽位仍校验 profile 兼容性；非法自定义名称被拒绝', () => {
+  const repo = setup();
+  const bad = [
+    taskArgs('T01-a', 'review', ['--slot', 'primary']),
+    taskArgs('T02-b', 'exec', ['--scope', 'src', '--slot', 'peer']),
+    taskArgs('T03-c', 'explore', ['--slot', 'bad/name'])
+  ];
+  for (const a of bad) assert.equal(ctl(repo, a).code, 4, a.join(' '));
+  assert.equal(fs.readdirSync(path.join(repo, JOB, 'tasks')).length, 0);
+});
+
 test('task-init: 参数不合规 exit 4 且不创建任何文件', () => {
   const repo = setup();
   const bad = [
@@ -88,8 +109,6 @@ test('task-init: 参数不合规 exit 4 且不创建任何文件', () => {
     taskArgs('T01-x', 'exec', ['--scope', 'node_modules/x']),
     taskArgs('T01-x', 'exec', ['--scope', '.jobs/j1']),
     taskArgs('T01-x', 'explore', ['--scope', 'src']),
-    taskArgs('T01-x', 'review', ['--slot', 'primary']),
-    taskArgs('T01-x', 'exec', ['--scope', 'src', '--slot', 'peer']),
     taskArgs('T01-x', 'explore', ['--refs', 'no/such/file']),
     taskArgs('T01-x', 'explore', ['--role', 'no/such/role.md'])
   ];

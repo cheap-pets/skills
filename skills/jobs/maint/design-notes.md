@@ -20,7 +20,7 @@
 
 ## 5. 门禁只做事后 diff
 
-目标是发现"模型 worker 误改了范围外文件"，而不是防御 worker 篡改自己的权限。因此：
+目标是发现“模型 worker 误改了范围外文件”，而不是防御 worker 篡改自己的权限。因此：
 
 - `task-init` 把范围和 `HEAD` 写入 `task.json`，把工作区脏文件快照写入 `pre.json`；`verify` 重新快照做差集。`.jobs/`、`.git`、`node_modules` 不参与快照，所以并行只读任务各自 `verify` 不会互相误报。
 - 范围外的**已有文件**被改动或删除 → exit 2；范围外**新增的未跟踪文件**只告警且不混入 `tmp/changed.txt`（避免构建产物/临时文件污染盲审清单），范围内变更写入 `tmp/changed.txt` 供 review 使用。
@@ -28,7 +28,7 @@
 
 ## 6. 一套返工口径
 
-连续返工链深度，`task-init --rework` 自动以最新同类 Task 为父，单链上限 2。design 与 exec 因 profile 不同而链独立。设计受阻回路只是"对最新 design 的一次返工"。
+连续返工链深度，`task-init --rework` 自动以最新同类 Task 为父，单链上限 2。design 与 exec 因 profile 不同而链独立。设计受阻回路只是“对最新 design 的一次返工”。
 
 ## 7. 知识库交给项目，不在 Job 内沉淀
 
@@ -36,7 +36,7 @@ Job 级 `knowledge/` 与项目知识库（如 `project-knowledge`）功能重叠
 
 ## 8. 有意不带回的能力
 
-TDD / 逐片 / 规范审查开关矩阵、`r_base` 锚点、cross-review、片级验收、设计改动清单比对。它们绑定特定研发流程，与"领域可扩展协议层"定位冲突；需要时用 `--role` 或外部 workflow 扩展。
+TDD / 逐片 / 规范审查开关矩阵、`r_base` 锚点、cross-review、片级验收、设计改动清单比对。它们绑定特定研发流程，与“领域可扩展协议层”定位冲突；需要时用 `--role` 或外部 workflow 扩展。
 
 ## 9. 与 dev-pipeline / outsource 的关系
 

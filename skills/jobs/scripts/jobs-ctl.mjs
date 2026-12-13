@@ -14,7 +14,6 @@ const HASH_LIMIT = 2 * 1024 * 1024;
 const FORBIDDEN = new Set(['.git', 'node_modules', '.jobs']);
 const BLIND_OK = new Set(['output.md', 'input.md', 'changed.txt']);
 const TASK_ID_RE = /^T\d{2,}-[A-Za-z0-9_-]+$/;
-const SLOTS = ['primary', 'executor', 'peer'];
 const PROFILES = {
   explore: { perm: 'readonly', isolation: 'inherit', slot: 'executor' },
   design: { perm: 'readonly', isolation: 'inherit', slot: 'primary' },
@@ -270,7 +269,7 @@ function cmdInit(args) {
 
 const TASK_INIT_USAGE =
   '用法: jobs-ctl.mjs task-init <job_dir> <Txx-slug> --profile <explore|design|exec|review> --goal "<目标>" --done "<判据>" [--done ...] ' +
-  '[--scope <路径,..> | --scope-from <Txx>] [--refs <Txx|Txx:文件|路径,..>] [--slot <primary|executor|peer>] [--role <路径>] [--verify "<命令>"] [--rework] [--input -]';
+  '[--scope <路径,..> | --scope-from <Txx>] [--refs <Txx|Txx:文件|路径,..>] [--slot <子智能体名称>] [--role <路径>] [--verify "<命令>"] [--rework] [--input -]';
 
 function cmdTaskInit(args) {
   const { pos, opt } = parseArgs(args);
@@ -288,8 +287,11 @@ function cmdTaskInit(args) {
   if (tasks.some((t) => t.id === id)) die(`Task ${id} 已存在，拒绝重复创建（重做请用新 ID，接续不必重建）`);
 
   const slot = opt.slot || p.slot;
-  if (!SLOTS.includes(slot)) die(`未知槽位: ${slot}`);
-  if (!SLOT_PROFILES[slot].split(' ').includes(profile)) die(`${profile} 不能使用 ${slot} 槽位（review 固定 peer；peer 仅用于 review）`);
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(slot)) die(`非法槽位名称: ${slot}`);
+  const allowedProfiles = typeof SLOT_PROFILES[slot] === 'string' ? SLOT_PROFILES[slot] : '';
+  if (allowedProfiles && !allowedProfiles.split(' ').includes(profile)) {
+    die(`${profile} 不能使用 ${slot} 槽位`);
+  }
   if (!opt.goal) die('缺少 --goal');
   const done = opt.done || [];
   if (!done.length) die('缺少 --done（至少一条可核对的完成判据）');
@@ -554,7 +556,7 @@ function cmdLint() {
     if (!/^tools:/m.test(t)) errs.push(`slots/jobs-${s}.md 缺少 tools 声明`);
     if (s === 'peer' && /^tools:.*\bEdit\b/m.test(t)) errs.push('slots/jobs-peer.md 的 tools 不得包含 Edit');
   }
-  const header = '| 阶段 | 协议态（槽位） | 输入 | 返回 → 下一步 |';
+  const header = '| 阶段 | 协议态（默认槽位） | 输入 | 返回 → 下一步 |';
   for (const wf of fs.readdirSync(path.join(SKILL_DIR, 'workflows'))) {
     if (!read(`workflows/${wf}`).includes(header)) errs.push(`workflows/${wf} 缺少标准 4 列表头`);
   }

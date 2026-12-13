@@ -9,7 +9,7 @@
 
 ## 阶段与状态转移表
 
-| 阶段 | 协议态（槽位） | 输入 | 返回 → 下一步 |
+| 阶段 | 协议态（默认槽位） | 输入 | 返回 → 下一步 |
 |---|---|---|---|
 | `S1` 按图执行 | `exec` (`primary`) | 定稿方案 + 声明范围 | `DONE` → `S2`；exit 2 / `BLOCKED` → 停点 |
 | `S2` 独立验收 | `review` (`peer`) | 定稿方案/判据 + 最新 exec 的 `Txx:tmp/changed.txt` | `PASS` → 结束；`REJECT` → `S1`（`--rework`，refs 填本轮 review） |
