@@ -83,15 +83,24 @@ test('task-init: 自定义槽位名称原样保留，不改变 profile', () => {
   assert.match(fs.readFileSync(path.join(repo, JOB, 'INDEX.md'), 'utf8'), /\| T01 \| review \| my-reviewer\.v2 \|/);
 });
 
-test('task-init: 内置槽位仍校验 profile 兼容性；非法自定义名称被拒绝', () => {
+test('task-init: 显式指定内置槽位可覆盖默认映射；非法槽位名称仍被拒绝', () => {
   const repo = setup();
-  const bad = [
-    taskArgs('T01-a', 'review', ['--slot', 'primary']),
-    taskArgs('T02-b', 'exec', ['--scope', 'src', '--slot', 'peer']),
-    taskArgs('T03-c', 'explore', ['--slot', 'bad/name'])
-  ];
-  for (const a of bad) assert.equal(ctl(repo, a).code, 4, a.join(' '));
-  assert.equal(fs.readdirSync(path.join(repo, JOB, 'tasks')).length, 0);
+  const design = ctl(repo, taskArgs('T01-design', 'design', ['--slot', 'peer']));
+  assert.equal(design.code, 0, design.out);
+  const designMeta = JSON.parse(fs.readFileSync(path.join(taskDir(repo, 'T01-design'), 'task.json'), 'utf8'));
+  assert.equal(designMeta.profile, 'design');
+  assert.equal(designMeta.slot, 'peer');
+
+  const review = ctl(repo, taskArgs('T02-review', 'review', ['--slot', 'primary']));
+  assert.equal(review.code, 0, review.out);
+  const reviewMeta = JSON.parse(fs.readFileSync(path.join(taskDir(repo, 'T02-review'), 'task.json'), 'utf8'));
+  assert.equal(reviewMeta.profile, 'review');
+  assert.equal(reviewMeta.slot, 'primary');
+  assert.match(fs.readFileSync(path.join(taskDir(repo, 'T02-review'), 'brief.md'), 'utf8'), /隔离: blind/);
+
+  const invalid = ctl(repo, taskArgs('T03-invalid', 'design', ['--slot', 'bad/name']));
+  assert.equal(invalid.code, 4, invalid.out);
+  assert.ok(!fs.existsSync(taskDir(repo, 'T03-invalid')));
 });
 
 test('task-init: 参数不合规 exit 4 且不创建任何文件', () => {

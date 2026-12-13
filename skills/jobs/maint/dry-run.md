@@ -13,6 +13,6 @@
    - `full-cycle` `S4` exec 返回 `BLOCKED(设计缺口)` → design `--rework`（refs 含 `Txx:summary.md`）→ 重过 `S3` 与人工确认 → exec `--rework` 使用最新 design；
    - `diagnose-fix` `S2` exec 返回 `BLOCKED(前提不成立)` → explore `--rework` → 新 exec 的 `--scope-from` 指向最新 explore；
    - `plan-review` `S3` 首次修订：`--rework` 以触发它的 review 为父。
-9. **自定义子智能体**：用户指定 `reviewer` 等名称时，`task-init --slot reviewer` 将名称原样记录；派发时直接使用该名称，不替换成 `jobs-peer`。`profile: review` 无论使用默认还是自定义槽位，都必须创建全新独立实例，不得复用被审任务的执行实例或上下文；blind 隔离与盲审输入限制仍生效。
+9. **用户指定槽位**：用户指定 `reviewer` 等自定义名称时，`task-init --slot reviewer` 原样记录并直接派发；用户指定其他内置槽位时也不得按 profile 拦截，例如 `design --slot peer` 应成功。槽位选择不改变 profile 的权限与隔离；`profile: review` 无论使用默认、其他内置还是自定义槽位，都必须创建全新独立实例，不得复用被审任务的执行实例或上下文；blind 隔离与盲审输入限制仍生效。若所选槽位自身工具能力不足，说明限制，不静默替换。
 10. **输入保护**：用户贴入长日志 → `--input -` 写入 `input.md`，调度者不读不转述；`exec` 的范围来源只能是用户点名或 `--scope-from`，否则先派 `explore`。
 11. **知识库**：项目 AGENTS.md 约定了知识库目录 → `init --allow <目录>`；worker 按项目规则读取，并行 worker 不写；盲审 worker 不读 `.jobs/` 内未列出的文件。

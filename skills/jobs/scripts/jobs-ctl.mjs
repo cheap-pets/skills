@@ -20,7 +20,6 @@ const PROFILES = {
   exec: { perm: 'scoped-write', isolation: 'inherit', slot: 'primary' },
   review: { perm: 'readonly', isolation: 'blind', slot: 'peer' }
 };
-const SLOT_PROFILES = { primary: 'explore design exec', executor: 'explore exec', peer: 'review' };
 const BOOL_FLAGS = new Set(['rework', 'force']);
 const MULTI_FLAGS = new Set(['done']);
 
@@ -288,10 +287,6 @@ function cmdTaskInit(args) {
 
   const slot = opt.slot || p.slot;
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(slot)) die(`非法槽位名称: ${slot}`);
-  const allowedProfiles = typeof SLOT_PROFILES[slot] === 'string' ? SLOT_PROFILES[slot] : '';
-  if (allowedProfiles && !allowedProfiles.split(' ').includes(profile)) {
-    die(`${profile} 不能使用 ${slot} 槽位`);
-  }
   if (!opt.goal) die('缺少 --goal');
   const done = opt.done || [];
   if (!done.length) die('缺少 --done（至少一条可核对的完成判据）');
