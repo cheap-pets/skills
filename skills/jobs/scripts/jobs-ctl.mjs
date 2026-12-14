@@ -223,7 +223,7 @@ function renderKnowledge(absJob) {
   }
   writeFile(out, [
     '# 知识索引（脚本生成，勿手改）',
-    '文章在同级 knowledge/；读法：按「范围」匹配本任务路径，命中才读正文，其余不读。',
+    '文章在同级 knowledge/；读法：路径范围按任务路径匹配；env 仅在任务涉及构建/测试/运行环境时匹配。命中才读正文。',
     ...(rows.length > KNOWLEDGE_MAX_TOPICS ? [`⚠ 主题数 ${rows.length} > ${KNOWLEDGE_MAX_TOPICS}：沉淀时优先合并相近主题`] : []),
     '',
     ...rows,
@@ -450,8 +450,8 @@ function cmdVerify(args) {
   const root = repoRoot();
   const allow = (readJson(path.join(absJob, 'job.json')) || {}).allow || [];
   const isK = isCurate(t);
-  // curate 只写 .jobs/ 且可与 exec 并行：并行期工作区 diff 无法归因，故不做工作区与 HEAD 核对
-  const post = isK ? pre.files : snapshot(root, jobRel(root, absJob));
+  // .jobs/ 不参与快照；curate 不与 exec 并行，因此仍执行源码 diff 与 HEAD 门禁。
+  const post = snapshot(root, jobRel(root, absJob));
 
   const changed = [];
   const warns = [];
@@ -472,7 +472,7 @@ function cmdVerify(args) {
   changed.sort();
   writeFile(path.join(t.dir, 'tmp', 'changed.txt'), changed.join('\n') + (changed.length ? '\n' : ''));
   const head = headOf(root);
-  if (!isK && head !== t.meta.head) violations.push(`Git HEAD 变化（${t.meta.head.slice(0, 7)} -> ${head.slice(0, 7)}）`);
+  if (head !== t.meta.head) violations.push(`Git HEAD 变化（${t.meta.head.slice(0, 7)} -> ${head.slice(0, 7)}）`);
 
   const sum = readSummary(path.join(t.dir, 'summary.md'));
   const problems = [];
@@ -586,7 +586,7 @@ function cmdReport(args) {
 function cmdCurate(args) {
   const { pos, opt } = parseArgs(args);
   const [jobDir] = pos;
-  if (!jobDir) die('用法: jobs-ctl.mjs curate <job_dir> [--slot <子智能体名称>]');
+  if (!jobDir) die('用法: jobs-ctl.mjs curate <job_dir> [--slot <slot>]');
   const absJob = path.resolve(jobDir);
   if (!readJson(path.join(absJob, 'job.json'))) die(`无效 Job 目录（请先 init）: ${absJob}`);
   const st = knowledgeState(absJob);
@@ -597,7 +597,7 @@ function cmdCurate(args) {
   const slug = `T${String(next).padStart(2, '0')}-curate`;
   cmdTaskInit(
     [
-      jobDir, slug, '--profile', 'explore', '--slot', opt.slot || 'primary',
+      jobDir, slug, '--profile', 'explore', '--slot', opt.slot || 'executor',
       '--role', path.join(SKILL_DIR, 'references', 'curate.md'),
       '--goal', '把待沉淀的 findings 整合进 knowledge/ 主题文章',
       '--done', 'findings 已按关联度整合进 knowledge/<主题>.md（tmp/ 写完整文章后 mv -f 覆盖）',

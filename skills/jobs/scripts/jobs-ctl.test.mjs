@@ -357,21 +357,20 @@ test('knowledge: 运行中的 findings 不计；verify 提示待沉淀；curate 
   assert.match(v.out, /知识待沉淀: T01 → jobs-ctl curate/);
   const c = ctl(repo, ['curate', JOB]);
   assert.equal(c.code, 0, c.out);
-  assert.match(c.out, /T02-curate \| curate \| slot=primary/);
+  assert.match(c.out, /T02-curate \| curate \| slot=executor/);
   const brief = briefOf(repo, 'T02-curate');
   assert.match(brief, /额外可写: \.jobs\/j1\/knowledge\//);
   assert.match(brief, /参考输入: .*tasks\/T01-scan\/findings\.md/);
   assert.match(brief, /角色: .*references\/curate\.md/);
-  assert.match(fs.readFileSync(path.join(repo, JOB, 'INDEX.md'), 'utf8'), /\| T02 \| curate \| primary \|/);
+  assert.match(fs.readFileSync(path.join(repo, JOB, 'INDEX.md'), 'utf8'), /\| T02 \| curate \| executor \|/);
   const again = ctl(repo, ['curate', JOB]);
   assert.equal(again.code, 4);
   assert.match(again.out, /进行中/);
   assert.match(ctl(repo, ['verify', JOB, 'T01']).out, /curate T02 进行中，稍后/);
 });
 
-test('knowledge: curate 的 verify 不做工作区核对；DONE 后记账并渲染 KNOWLEDGE.md', () => {
+test('knowledge: curate 仅写 .jobs 时通过；源码或 HEAD 变化仍触发门禁', () => {
   const repo = pendingRepo();
-  fs.writeFileSync(path.join(repo, 'src/a.js'), 'changed by a concurrent exec\n');
   fs.writeFileSync(path.join(repo, JOB, 'knowledge/order-pricing.md'), '摘要: 折扣叠加顺序\n范围: src/\n## 数据流\n- src/a.js#f — x\n');
   writeOutput(repo, 'T02-curate', '- T01 → order-pricing\n');
   writeSummary(repo, 'T02-curate', done('整合 1 篇'));
@@ -379,16 +378,43 @@ test('knowledge: curate 的 verify 不做工作区核对；DONE 后记账并渲�
   assert.equal(v.code, 0, v.out);
   assert.match(v.out, /VERIFY PASS: T02-curate \| curate/);
   assert.match(fs.readFileSync(KNOW(repo), 'utf8'), /^- order-pricing \| src\/ \| 折扣叠加顺序 \| 4行$/m);
+  assert.match(fs.readFileSync(KNOW(repo), 'utf8'), /env 仅在任务涉及构建\/测试\/运行环境时匹配/);
   const next = ctl(repo, ['curate', JOB]);
   assert.equal(next.code, 4);
   assert.match(next.out, /无待沉淀/);
   assert.equal(JSON.parse(fs.readFileSync(path.join(repo, JOB, 'job.json'), 'utf8')).consumed.T01.length, 12);
-  // 对照：普通只读任务遇到同样的工作区改动仍 exit 2
-  assert.equal(ctl(repo, taskArgs('T03-x', 'explore')).code, 0);
-  fs.writeFileSync(path.join(repo, 'src/a.js'), 'changed again\n');
-  writeOutput(repo, 'T03-x');
-  writeSummary(repo, 'T03-x', done());
-  assert.equal(ctl(repo, ['verify', JOB, 'T03']).code, 2);
+
+  const dirtyRepo = pendingRepo();
+  fs.writeFileSync(path.join(dirtyRepo, 'src/a.js'), 'changed by curate\n');
+  writeOutput(dirtyRepo, 'T02-curate');
+  writeSummary(dirtyRepo, 'T02-curate', done());
+  const dirty = ctl(dirtyRepo, ['verify', JOB, 'T02']);
+  assert.equal(dirty.code, 2, dirty.out);
+  assert.match(dirty.out, /src\/a\.js/);
+
+  const headRepo = pendingRepo();
+  fs.writeFileSync(path.join(headRepo, 'src/a.js'), 'committed while curate runs\n');
+  sh(headRepo, 'git', ['add', 'src/a.js']);
+  sh(headRepo, 'git', ['commit', '-qm', 'unexpected commit']);
+  writeOutput(headRepo, 'T02-curate');
+  writeSummary(headRepo, 'T02-curate', done());
+  const head = ctl(headRepo, ['verify', JOB, 'T02']);
+  assert.equal(head.code, 2, head.out);
+  assert.match(head.out, /Git HEAD 变化/);
+});
+
+test('knowledge: curate 默认 executor，显式 --slot 可覆盖', () => {
+  const repo = setup();
+  assert.equal(ctl(repo, taskArgs('T01-scan', 'explore')).code, 0);
+  writeOutput(repo, 'T01-scan');
+  writeSummary(repo, 'T01-scan', done());
+  writeFindings(repo, 'T01-scan');
+  const c = ctl(repo, ['curate', JOB, '--slot', 'primary']);
+  assert.equal(c.code, 0, c.out);
+  assert.match(c.out, /T02-curate \| curate \| slot=primary/);
+  const meta = JSON.parse(fs.readFileSync(path.join(taskDir(repo, 'T02-curate'), 'task.json'), 'utf8'));
+  assert.equal(meta.slot, 'primary');
+  assert.match(briefOf(repo, 'T02-curate'), /协议态: explore/);
 });
 
 test('knowledge: curate 未 DONE 不记账，同一批失败 2 次后放弃且不再提示', () => {
@@ -404,6 +430,8 @@ test('knowledge: curate 未 DONE 不记账，同一批失败 2 次后放弃且�
   assert.equal(third.code, 4);
   assert.match(third.out, /无待沉淀/);
   assert.match(ctl(repo, ['report', JOB]).out, /已放弃沉淀 T01/);
+  assert.equal(ctl(repo, taskArgs('T04-next', 'explore')).code, 0);
+  assert.doesNotMatch(briefOf(repo, 'T04-next'), /T01-scan\/findings\.md/);
 });
 
 test('knowledge: 非 blind 任务注入待沉淀 findings 与 KNOWLEDGE.md，review 一律不注入；findings 追加后重新待沉淀', () => {

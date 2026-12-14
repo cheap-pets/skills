@@ -16,7 +16,7 @@
 3. 修改后重新 `jobs-ctl.mjs install --target <subagents_dir>`（默认保留安装副本已自定义的 `model`，整文件覆写需加 `--force`）。
 4. `SKILL.md` 激活即全量加载，`lint` 限制在 6144 字节内；新增内容优先放进按需加载的文件。
 5. 预设槽位只作默认推荐。显式 `--slot` 可选择任一已配置子智能体（包括其他内置槽位），名称原样记录和派发；不要用槽位/profile 兼容性白名单拦截用户选择，也不要改变 `profile` 的权限语义。
-6. 会话级知识的规则分工：调度触发见 `SKILL.md`，worker 记录/读取见 `protocol/worker.md`，沉淀见 `references/curate.md`；修改流程时同步 `design-notes.md` 与 `dry-run.md`。文章头字段（`摘要` / `范围`）变更须同步 `renderKnowledge` 并补用例。
+6. 会话级知识的规则分工：调度触发与并行边界见 `SKILL.md`，worker 记录/读取见 `protocol/worker.md`，沉淀见 `references/curate.md`；默认 curate 槽位及 `--slot` 覆盖须与脚本、测试同步。修改范围标记或索引文案时同步 `renderKnowledge` 并补用例，同时更新 `design-notes.md` / `dry-run.md`。
 
 ## 3. 自检与回归
 

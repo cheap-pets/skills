@@ -73,7 +73,7 @@ jobs-ctl task-init <job_dir> <Txx-slug> --profile <explore|design|exec|review> \
 > 你是 jobs 槽位子智能体。Task 目录：`<task_dir>`。先读其中 `brief.md`。追加约束：`<无 | 接续 | 并行 | 其他收紧约束>`。
 
 - 并行仅限互不依赖的只读任务：连续 `task-init` 后同一条消息派发并注明 `并行`；`exec` 不并行。
-- 知识沉淀：`verify` 提示 `知识待沉淀` 后，下次派发附 `jobs-ctl curate <job_dir>`；可与普通任务并行，curate 间串行；无后续任务不派；失败不续跑、不阻断主线，同批失败 2 次放弃。
+- 知识沉淀：有待沉淀时，在下次派发只读任务的同一条消息中附 `jobs-ctl curate <job_dir> [--slot <slot>]`（默认 `executor`）；仅与只读任务并行，curate 间串行；无后续只读任务不单独派发；失败不阻断主线，同批失败 2 次放弃。
 
 **3. 门禁与推进**：返回后立即 `jobs-ctl verify <job_dir> <Txx>`。
 
@@ -86,7 +86,7 @@ jobs-ctl task-init <job_dir> <Txx-slug> --profile <explore|design|exec|review> \
 
 `PARTIAL` / `BLOCKED` / `REJECT` 按预设或 `composition.md` 的转移规则推进，不自行拍板。人工确认、范围变更等取舍用 `jobs-ctl note <job_dir> "<内容>"` 记入 `decisions.md`。全部完成后 `jobs-ctl report <job_dir>` 收尾。
 
-门禁只做派发前快照与返回后 diff，不是沙箱；高风险 exec 用 `git worktree`。
+门禁仅做快照与 diff 检查；高风险 exec 用 `git worktree`。
 
 ## Job 目录（`.jobs/<YYYYMMDD>-<slug>/`）
 
