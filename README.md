@@ -33,7 +33,7 @@ npx skills add git@github.com:cheap-pets/skills.git --skill dev-pipeline
 | [code-restruct](./skills/code-restruct) | 2026-11-18 |
 | [just-enough](./skills/just-enough) | 2026-11-19 |
 | [outsource](./skills/outsource) | 2026-11-25 |
-| [jobs](./skills/jobs) | 2026-12-13 |
+| [jobs](./skills/jobs) | 2026-12-14 |
 
 
 
@@ -158,7 +158,7 @@ node skills/dev-pipeline/scripts/pipeline-ctl.mjs install --target <宿主的 su
 - 槽位支持自定义：用户指定子智能体名称时原样派发（`--slot`），内置 `primary` / `peer` / `executor` 三档仅为默认推荐；`review` 的盲审隔离与全新实例要求不随槽位变化。
 - 调度者零直改、零拷贝：每个 Task 只需 `task-init` → 派发（只传 Task 目录路径）→ `verify` 三步，子智能体回传 1 行。
 - `jobs-ctl.mjs`：一步生成 brief 并记录范围、做派发前快照；返回后 diff 检测越权；返工链熔断；`report` 生成收尾骨架。
-- 知识沉淀交给项目知识库（如 project-knowledge），`init --allow` 放行其目录；Job 产物（简报、交付物、总结）在 `.jobs/`。
+- 两层知识：长期知识由项目知识库承载（`init --allow` 放行其目录）；会话级知识在 Job 内流转——worker 写 `findings.md`，`curate` 整合进 `knowledge/` 主题文章并派生 `KNOWLEDGE.md` 索引，注入后续 Task 的 brief。Job 产物在 `.jobs/`（gitignore）。
 
 **安装子智能体**——默认槽位子智能体需安装到宿主的 subagents 定义目录（`install` 会把 Worker 协议烘焙进槽位）；使用自定义子智能体时可跳过：
 

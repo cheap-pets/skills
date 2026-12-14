@@ -425,7 +425,7 @@ function cmdTaskInit(args, internal = {}) {
     ...done.map((d) => `  - ${d}`),
     `- 参考输入: ${refs.length ? refs.join(', ') : '无'}`,
     `- 验证命令: ${opt.verify || '无'}`,
-    `- 角色: ${opt.role || '无'}`,
+    `- 角色: ${opt.role ? norm(opt.role) : '无'}`,
     ''
   ].join('\n');
 
