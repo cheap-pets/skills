@@ -30,9 +30,13 @@
 
 连续返工链深度，`task-init --rework` 自动以最新同类 Task 为父，单链上限 2。design 与 exec 因 profile 不同而链独立。设计受阻回路只是“对最新 design 的一次返工”。
 
-## 7. 知识库交给项目，不在 Job 内沉淀
+## 7. 两层知识：长期归项目知识库，会话级走 findings → curate → knowledge/
 
-Job 级 `knowledge/` 与项目知识库（如 `project-knowledge`）功能重叠，且位于被 gitignore 的 `.jobs/` 内，需要用户事后晋升。现在 worker 按项目 AGENTS.md 的知识库约定读写；写入目录通过 `init --allow` 向门禁放行；并行 worker 不写知识库。
+长期知识（坑、模式、约定）仍由项目知识库承载：worker 按项目 AGENTS.md 读写，目录经 `init --allow` 放行，并行 worker 不写。会话级知识解决另一件事：同一 Job 内后续任务不再重复读码求证、不再重复踩坑。机制：
+
+- **记录**：任务 worker 只在 `tasks/Txx/findings.md` 记原料（≤8 行：既有代码/环境的事实、坑、失效项），不碰 `knowledge/`。
+- **沉淀**：`verify` 探测到待沉淀 → 调度者随下一次派发附带 `jobs-ctl curate`；唯一写入者 curate 按关联度把发现整合进 `knowledge/<主题>.md`（一篇一个主题，原地改写）。
+- **读取**：脚本从各文章头（摘要、范围）派生 `KNOWLEDGE.md`；`task-init` 把它与未沉淀的 findings 写入非 blind 任务的参考输入。调度者不读、不转述。无知识时 brief 不含任何知识引用。
 
 ## 8. 有意不带回的能力
 
@@ -40,4 +44,17 @@ TDD / 逐片 / 规范审查开关矩阵、`r_base` 锚点、cross-review、片�
 
 ## 9. 与 dev-pipeline / outsource 的关系
 
-`jobs` 由两者合并而来。槽位命名为 `jobs-*`，不与 `pipeline-*` 冲突；若 `jobs` 取代两者，旧 skill 应标 deprecated，避免三个调度 skill 同时被触发。
+`jobs` 由两者合并而来。槽位命名为 `jobs-*`，不与 `pipeline-*` 冲突；若 `jobs` 取代两者，旧 skill 应标 deprecated，避免三个调度 skill 同时被触发。`outsource` 的会话内知识沉淀由 §7 / §10 的机制替代，其后删除。
+
+## 10. 会话级知识沉淀：已定取舍
+
+- **知识不放 summary，也不分散在各 Task**：知识会更新，跨 Task 的原地更新别扭；summary 是一次性状态报告。findings 只是暂存的原料。
+- **单写者 curate**：并行任务各写自己的 findings，天然无冲突；归档需要语义判断，交给专职 worker，而不是让每个任务 worker 承担合并。
+- **无阈值**：有待沉淀就随下一次派发触发（一个会话里知识产出本来就少）。curate 不阻塞主线，可与任一任务并行，curate 之间串行；没有下一任务就不派。
+- **原子替换**：curate 在自己的 `tmp/` 写完整文章后 `mv -f` 覆盖，读者看到的永远是完整的旧版或新版；主题文件名稳定，无需“换文件再改索引”。
+- **索引是派生物**：`KNOWLEDGE.md` 由脚本在 `task-init` 与 `verify` 时从文章头渲染，一行一篇（主题｜范围｜摘要｜行数），不手工维护。头字段只留「摘要」「范围」：范围用于匹配；不设「更新」「验证于」，由使用方抽查 `路径#符号` 兜底，少一项维护。超长（>100 行）、缺摘要、主题数 >20 在索引里告警。
+- **记账用内容哈希**：已消费记在 `job.json` 的 `consumed`；接续追加 findings 后哈希变化，自动重新待沉淀。curate 未 DONE 不记账；同一批失败 2 次放弃，不打断用户。
+- **curate 的 verify 不做工作区核对**：它只写 `.jobs/`，且可与 `exec` 并行，并行期工作区 diff 无法归因。其越界改源码由同期 `exec` 的范围核对间接覆盖，单独运行时只靠协议自律。
+- **盲审不读不注入**：review 的 brief 不含 `KNOWLEDGE.md` / `findings.md`。
+- **findings 只记既有代码/环境事实**：因此不需要“REJECT 暂缓沉淀”（要建立 exec 与 review 的对应关系，且会挡住返工最需要的坑）。
+- **未采用**：把待沉淀 findings 内联进索引（内容重复、状态易乱）；按范围过滤注入（十来篇内没必要，需要时再加）。

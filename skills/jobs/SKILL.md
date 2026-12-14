@@ -29,9 +29,9 @@ disable-model-invocation: true
 
 ### 槽位选择
 
-槽位优先级：**用户显式指定 > Workflow 阶段默认槽位 > 协议态默认槽位**。未指定时按此顺序回退。显式 `--slot` 可选择任一已配置子智能体；内置映射仅作默认值，不作 profile 兼容性拦截（如 `design` + `peer`）。
+槽位优先级：**用户显式指定 > Workflow 阶段默认槽位 > 协议态默认槽位**。显式 `--slot` 可选任一已配置子智能体；内置映射仅作默认值，不按 profile 拦截（如 `design` + `peer`）。
 
-`--profile` 决定权限、隔离与交付；`--slot` 决定执行者。槽位自身工具能力仍有效；不可用时说明，不得擅自替换。`review` 必须使用全新独立实例，不复用执行者实例或上下文；自定义槽位不得覆盖此要求或 `blind` 隔离。
+`--profile` 决定权限、隔离与交付；`--slot` 决定执行者。槽位工具能力不足时说明，不得擅自替换。`review` 必须使用全新独立实例，不复用执行者实例或上下文；自定义槽位不得覆盖此要求或 `blind` 隔离。
 
 专门方法论用 `--role <单个路径>`，不要拼接多份大型 Skill。
 
@@ -45,7 +45,7 @@ disable-model-invocation: true
 | `diagnose-fix` | `explore → exec → review` | 复杂缺陷定位与修复 |
 | `council` | `(explore｜review) × N 并行 → design 汇合` | 多视角评估与裁决 |
 
-单文件小改、纯问答或单轮可完成的任务不必启用；明显过大时建议用户。非标拓扑见 `composition.md`。
+单文件小改、纯问答或单轮可完成的任务不必启用。非标拓扑见 `composition.md`。
 
 ## 调度循环
 
@@ -68,17 +68,18 @@ jobs-ctl task-init <job_dir> <Txx-slug> --profile <explore|design|exec|review> \
 - `exec` 必须指定范围：用户点名路径或 `--scope-from <最新 design/explore Txx>`（取其 `建议范围`），不得全仓。
 - `--rework`：返工，自动以最新同类 Task 为父（无同类取最新 Task）；单链超过 2 次返工 exit 5。
 - `review` 为盲审：refs 仅给原始需求/规格和待审产物（design 用 `Txx`；exec 用 `Txx:tmp/changed.txt`）；脚本拦截 `summary.md`。
-- 派发（≤4 行，**不内联 brief**）：按 `task-init` 输出派发。内置 `primary` / `peer` / `executor` 映射到 `jobs-primary` / `jobs-peer` / `jobs-executor`；自定义名称原样使用，不加前缀、不转换。
+- 派发（≤4 行，**不内联 brief**）：按 `task-init` 输出派发。内置 `primary` / `peer` / `executor` 映射到 `jobs-primary` / `jobs-peer` / `jobs-executor`；自定义名称原样使用。
 
 > 你是 jobs 槽位子智能体。Task 目录：`<task_dir>`。先读其中 `brief.md`。追加约束：`<无 | 接续 | 并行 | 其他收紧约束>`。
 
 - 并行仅限互不依赖的只读任务：连续 `task-init` 后同一条消息派发并注明 `并行`；`exec` 不并行。
+- 知识沉淀：`verify` 提示 `知识待沉淀` 时，下次派发的同一条消息里附带 `jobs-ctl curate <job_dir>`（可与任一任务并行；curate 间串行；无下一任务不派；失败不接续、不打断用户）。
 
 **3. 门禁与推进**：返回后立即 `jobs-ctl verify <job_dir> <Txx>`。
 
 | exit | 含义 | 动作 |
 |---|---|---|
-| 0 | 通过；`!` 行 = 范围外新增的未跟踪文件 | 一行汇报 `Txx STATUS：结论`（结论取自回传），有 `!` 行时说明 |
+| 0 | 通过；`!` 行 = 范围外新增的未跟踪文件 | 一行汇报 `Txx STATUS：结论`，有 `!` 行时说明 |
 | 2 | 越权（范围外改动 / 只读任务改文件 / HEAD 变化） | 不采信；严禁自行 `git checkout`；escalation §2 |
 | 3 | 结果缺失或不合规 | 接续，escalation §1 |
 | 5 | 返工熔断（`task-init`） | escalation §2 |
@@ -89,4 +90,4 @@ jobs-ctl task-init <job_dir> <Txx-slug> --profile <explore|design|exec|review> \
 
 ## Job 目录（`.jobs/<YYYYMMDD>-<slug>/`）
 
-`INDEX.md`（脚本维护的任务表）、`decisions.md`（`note` 追加）、`tasks/Txx-<slug>/`：`brief.md`（脚本生成，只读）、`input.md`（可选）、`output.md` 与 `summary.md`（子智能体写）、`tmp/changed.txt`（`verify` 写）。
+`INDEX.md` 与 `KNOWLEDGE.md` 由脚本维护，`decisions.md` 由 `note` 追加，`knowledge/` 由 curate 写；`tasks/Txx-<slug>/` 内文件归属见 worker 协议。

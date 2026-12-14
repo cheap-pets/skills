@@ -18,4 +18,4 @@
 
 ## 3. 收尾
 
-运行 `jobs-ctl report <job_dir>`，把输出整理成 ≤15 行汇报：Task 结果表（含返工次数）、改动摘要、`UNVERIFIED` 与被接受的遗留问题、遗留未决 Task。长期保留的知识由项目知识库流程处理，不在 Job 内沉淀。
+运行 `jobs-ctl report <job_dir>`，把输出整理成 ≤15 行汇报：Task 结果表（含返工次数）、改动摘要、`UNVERIFIED` 与被接受的遗留问题、遗留未决 Task。会话级知识在 `knowledge/`（随 `.jobs/` 被 gitignore），有长期价值的由用户决定是否晋升到项目知识库；收尾不强制 curate，无后续任务时不为沉淀再派。

@@ -16,6 +16,7 @@
 3. 修改后重新 `jobs-ctl.mjs install --target <subagents_dir>`（默认保留安装副本已自定义的 `model`，整文件覆写需加 `--force`）。
 4. `SKILL.md` 激活即全量加载，`lint` 限制在 6144 字节内；新增内容优先放进按需加载的文件。
 5. 预设槽位只作默认推荐。显式 `--slot` 可选择任一已配置子智能体（包括其他内置槽位），名称原样记录和派发；不要用槽位/profile 兼容性白名单拦截用户选择，也不要改变 `profile` 的权限语义。
+6. 会话级知识：curate 角色契约在 `references/curate.md`；文章头字段（`摘要` / `范围`）与 `renderKnowledge` 的解析必须同步修改并补用例。
 
 ## 3. 自检与回归
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// jobs-ctl — jobs 协议脚本：建 Task（含 brief 与派发前快照）、事后越权检测、状态与收尾汇总。
+// jobs-ctl — jobs 协议脚本：建 Task（含 brief 与派发前快照）、事后越权检测、状态与收尾汇总、会话级知识沉淀（curate）。
 // 退出码：0 通过 | 2 越权 | 3 结果缺失或不合规 | 4 参数不合规（未创建任何文件） | 5 返工熔断
 // 门禁是"派发前快照 + 返回后 diff"的事后检测，不是沙箱；高风险任务请用 git worktree。
 import crypto from 'node:crypto';
@@ -175,6 +175,75 @@ function reworkDepth(tasks, meta) {
   return d;
 }
 
+// ---------- 会话级知识：findings.md -> curate -> knowledge/<主题>.md -> KNOWLEDGE.md ----------
+const KNOWLEDGE_MAX_TOPICS = 20;
+const KNOWLEDGE_MAX_LINES = 100;
+const isCurate = (t) => !!(t && t.meta && t.meta.kind === 'curate');
+const profLabel = (m) => (m && m.kind === 'curate' ? 'curate' : (m && m.profile) || '?');
+const digest = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 12);
+
+// 待沉淀 = 已返回（有 summary.md）且 findings.md 非空、内容哈希未被 curate 消费的 Task；同一批 curate 失败 2 次即放弃。
+function knowledgeState(absJob) {
+  const consumed = (readJson(path.join(absJob, 'job.json')) || {}).consumed || {};
+  const tasks = listTasks(absJob);
+  const curates = tasks.filter(isCurate);
+  const pending = [];
+  const abandoned = [];
+  for (const t of tasks) {
+    if (isCurate(t) || !fs.existsSync(path.join(t.dir, 'summary.md'))) continue;
+    const file = path.join(t.dir, 'findings.md');
+    const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : '';
+    if (!text) continue;
+    const hash = digest(text);
+    if (consumed[t.id] === hash) continue;
+    const fails = curates.filter((c) => c.meta.consumes && c.meta.consumes[t.id] === hash && fs.existsSync(path.join(c.dir, 'summary.md'))).length;
+    (fails >= 2 ? abandoned : pending).push({ id: t.id, hash, file });
+  }
+  const curating = curates.filter((c) => !fs.existsSync(path.join(c.dir, 'summary.md'))).pop() || null;
+  return { pending, abandoned, curating };
+}
+
+// KNOWLEDGE.md 是派生索引：每个主题一行（主题 | 范围 | 摘要 | 行数），无文章时不生成。
+function renderKnowledge(absJob) {
+  const dir = path.join(absJob, 'knowledge');
+  fs.mkdirSync(dir, { recursive: true });
+  const clean = (x) => x.replace(/\|/g, '/').trim();
+  const rows = fs.readdirSync(dir).filter((f) => f.endsWith('.md')).sort().map((f) => {
+    const text = fs.readFileSync(path.join(dir, f), 'utf8');
+    const head = text.split('\n').slice(0, 6).join('\n');
+    const sum = (head.match(/^摘要[:：]\s*(.+)$/m) || [])[1];
+    const scope = (head.match(/^范围[:：]\s*(.+)$/m) || [])[1];
+    const n = text.trimEnd().split('\n').length;
+    return `- ${f.replace(/\.md$/, '')} | ${scope ? clean(scope) : '-'} | ${sum ? clean(sum) : '⚠缺摘要'} | ${n}行${n > KNOWLEDGE_MAX_LINES ? ' ⚠超长' : ''}`;
+  });
+  const out = path.join(absJob, 'KNOWLEDGE.md');
+  if (!rows.length) {
+    fs.rmSync(out, { force: true });
+    return 0;
+  }
+  writeFile(out, [
+    '# 知识索引（脚本生成，勿手改）',
+    '文章在同级 knowledge/；读法：按「范围」匹配本任务路径，命中才读正文，其余不读。',
+    ...(rows.length > KNOWLEDGE_MAX_TOPICS ? [`⚠ 主题数 ${rows.length} > ${KNOWLEDGE_MAX_TOPICS}：沉淀时优先合并相近主题`] : []),
+    '',
+    ...rows,
+    ''
+  ].join('\n'));
+  return rows.length;
+}
+
+function knowledgeLine(absJob) {
+  const ks = knowledgeState(absJob);
+  const dir = path.join(absJob, 'knowledge');
+  const n = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.md')).length : 0;
+  const parts = [];
+  if (n) parts.push(`${n} 篇主题（knowledge/）`);
+  if (ks.pending.length) parts.push(`待沉淀 ${ks.pending.map((x) => x.id).join(',')}`);
+  if (ks.curating) parts.push(`curate ${ks.curating.id} 进行中`);
+  if (ks.abandoned.length) parts.push(`已放弃沉淀 ${ks.abandoned.map((x) => x.id).join(',')}`);
+  return parts.length ? `知识: ${parts.join('；')}` : '';
+}
+
 function renderIndex(absJob) {
   const job = readJson(path.join(absJob, 'job.json')) || {};
   const rows = listTasks(absJob).map((t) => {
@@ -182,7 +251,7 @@ function renderIndex(absJob) {
     const st = statusText(s) + (s && s.verdict ? `·${s.verdict}` : '');
     const concl = s && s.conclusion ? s.conclusion.replace(/\|/g, '/').slice(0, 60) : '';
     const m = t.meta || {};
-    return `| ${t.id} | ${m.profile || '?'} | ${m.slot || '?'} | ${m.reworkOf || '-'} | ${st} | ${concl} |`;
+    return `| ${t.id} | ${profLabel(m)} | ${m.slot || '?'} | ${m.reworkOf || '-'} | ${st} | ${concl} |`;
   });
   writeFile(
     path.join(absJob, 'INDEX.md'),
@@ -259,6 +328,7 @@ function cmdInit(args) {
   const head = headOf(root);
   const baseline = `${head.slice(0, 7)} @ ${branchOf(root)}`;
   fs.mkdirSync(path.join(absJob, 'tasks'), { recursive: true });
+  fs.mkdirSync(path.join(absJob, 'knowledge'), { recursive: true });
   writeFile(path.join(absJob, 'job.json'), JSON.stringify({ workflow, baseline, baselineHead: head, allow, created: new Date().toISOString() }, null, 2));
   writeFile(path.join(absJob, 'decisions.md'), '# 关键决策与人工确认\n\n');
   renderIndex(absJob);
@@ -270,7 +340,7 @@ const TASK_INIT_USAGE =
   '用法: jobs-ctl.mjs task-init <job_dir> <Txx-slug> --profile <explore|design|exec|review> --goal "<目标>" --done "<判据>" [--done ...] ' +
   '[--scope <路径,..> | --scope-from <Txx>] [--refs <Txx|Txx:文件|路径,..>] [--slot <子智能体名称>] [--role <路径>] [--verify "<命令>"] [--rework] [--input -]';
 
-function cmdTaskInit(args) {
+function cmdTaskInit(args, internal = {}) {
   const { pos, opt } = parseArgs(args);
   const [jobDir, slug] = pos;
   if (!jobDir || !slug) die(TASK_INIT_USAGE);
@@ -294,8 +364,9 @@ function cmdTaskInit(args) {
 
   let reworkOf = '';
   if (opt.rework) {
-    const same = tasks.filter((t) => t.meta && t.meta.profile === profile);
-    const parent = same.length ? same[same.length - 1] : tasks[tasks.length - 1];
+    const real = tasks.filter((t) => !isCurate(t));
+    const same = real.filter((t) => t.meta && t.meta.profile === profile);
+    const parent = same.length ? same[same.length - 1] : real[real.length - 1];
     if (!parent) die('--rework 需要已有 Task');
     if (reworkDepth(tasks, parent.meta) >= REWORK_MAX) {
       console.error(`[jobs-ctl] FUSE: ${parent.id} 所在返工链已返工 ${REWORK_MAX} 轮，达到上限。停止自动返工，按 references/escalation.md §2 升级用户。`);
@@ -334,11 +405,21 @@ function cmdTaskInit(args) {
     refs.unshift(relRef(root, path.join(taskDir, 'input.md')));
   }
 
+  const k = internal.curate;
+  if (!ctx.blind) {
+    renderKnowledge(absJob);
+    const extra = k ? [...k.findings] : knowledgeState(absJob).pending.map((x) => relRef(root, x.file));
+    const idx = path.join(absJob, 'KNOWLEDGE.md');
+    if (fs.existsSync(idx)) extra.push(relRef(root, idx));
+    for (const r of extra) if (!refs.includes(r)) refs.push(r);
+  }
+
   const brief = [
     `# ${slug}`,
     `- 协议态: ${profile}`,
     `- 隔离: ${p.isolation}`,
     `- 范围: ${p.perm === 'readonly' ? '只写本 Task 目录的交付文件' : scope.join(', ')}`,
+    ...(k ? [`- 额外可写: ${relRef(root, path.join(absJob, 'knowledge'))}/`] : []),
     `- 目标: ${opt.goal}`,
     '- 完成判据:',
     ...done.map((d) => `  - ${d}`),
@@ -351,10 +432,10 @@ function cmdTaskInit(args) {
   fs.mkdirSync(path.join(taskDir, 'tmp'), { recursive: true });
   writeFile(path.join(taskDir, 'brief.md'), brief);
   if (inputText) writeFile(path.join(taskDir, 'input.md'), inputText);
-  writeFile(path.join(taskDir, 'task.json'), JSON.stringify({ id, slug, profile, slot, perm: p.perm, reworkOf, scope, head: headOf(root), created: new Date().toISOString() }, null, 2));
+  writeFile(path.join(taskDir, 'task.json'), JSON.stringify({ id, slug, profile, slot, perm: p.perm, reworkOf, scope, head: headOf(root), ...(k ? { kind: 'curate', consumes: k.consumes } : {}), created: new Date().toISOString() }, null, 2));
   writeFile(path.join(taskDir, 'pre.json'), JSON.stringify({ files: snapshot(root, jobRel(root, absJob)) }));
   renderIndex(absJob);
-  console.log(`[jobs-ctl] TASK READY: ${slug} | ${profile} | slot=${slot} | ${p.isolation}${reworkOf ? ` | rework-of=${reworkOf}` : ''}`);
+  console.log(`[jobs-ctl] TASK READY: ${slug} | ${k ? 'curate' : profile} | slot=${slot} | ${p.isolation}${reworkOf ? ` | rework-of=${reworkOf}` : ''}`);
   console.log(`  task_dir: ${relRef(root, taskDir)}`);
 }
 
@@ -368,7 +449,9 @@ function cmdVerify(args) {
   if (!t || !t.meta || !pre) die(`Task 不存在或缺少 task.json / pre.json（须经 task-init 创建）: ${ref}`);
   const root = repoRoot();
   const allow = (readJson(path.join(absJob, 'job.json')) || {}).allow || [];
-  const post = snapshot(root, jobRel(root, absJob));
+  const isK = isCurate(t);
+  // curate 只写 .jobs/ 且可与 exec 并行：并行期工作区 diff 无法归因，故不做工作区与 HEAD 核对
+  const post = isK ? pre.files : snapshot(root, jobRel(root, absJob));
 
   const changed = [];
   const warns = [];
@@ -389,7 +472,7 @@ function cmdVerify(args) {
   changed.sort();
   writeFile(path.join(t.dir, 'tmp', 'changed.txt'), changed.join('\n') + (changed.length ? '\n' : ''));
   const head = headOf(root);
-  if (head !== t.meta.head) violations.push(`Git HEAD 变化（${t.meta.head.slice(0, 7)} -> ${head.slice(0, 7)}）`);
+  if (!isK && head !== t.meta.head) violations.push(`Git HEAD 变化（${t.meta.head.slice(0, 7)} -> ${head.slice(0, 7)}）`);
 
   const sum = readSummary(path.join(t.dir, 'summary.md'));
   const problems = [];
@@ -417,13 +500,22 @@ function cmdVerify(args) {
     problems.forEach((x) => console.error(`  - ${x}`));
     process.exit(3);
   }
+  if (isK && sum.status === 'DONE') {
+    const jf = path.join(absJob, 'job.json');
+    const job = readJson(jf) || {};
+    job.consumed = { ...(job.consumed || {}), ...(t.meta.consumes || {}) };
+    writeFile(jf, JSON.stringify(job, null, 2));
+  }
+  renderKnowledge(absJob);
   console.log(
-    `[jobs-ctl] VERIFY PASS: ${t.slug} | ${t.meta.profile} | STATUS=${statusText(sum)} | VERDICT=${sum.verdict || '-'} | 变更=${changed.length}` +
+    `[jobs-ctl] VERIFY PASS: ${t.slug} | ${profLabel(t.meta)} | STATUS=${statusText(sum)} | VERDICT=${sum.verdict || '-'} | 变更=${changed.length}` +
       (changed.length ? ' | 清单=tmp/changed.txt' : '') +
       (sum.scope ? ` | 建议范围=${sum.scope}` : '')
   );
   warns.slice(0, 5).forEach((w) => console.log(`  ! 范围外新增未跟踪文件: ${w}`));
   if (warns.length > 5) console.log(`  ! …另有 ${warns.length - 5} 个`);
+  const ks = knowledgeState(absJob);
+  if (ks.pending.length) console.log(`  知识待沉淀: ${ks.pending.map((x) => x.id).join(',')}${ks.curating ? `（curate ${ks.curating.id} 进行中，稍后）` : ` → jobs-ctl curate ${jobDir}`}`);
 }
 
 function cmdStatus(args) {
@@ -438,10 +530,12 @@ function cmdStatus(args) {
   const open = [];
   for (const t of tasks) {
     const s = readSummary(path.join(t.dir, 'summary.md'));
-    console.log(`  - ${t.slug}: ${(t.meta || {}).profile || '?'} ${statusText(s)} | VERDICT=${(s && s.verdict) || '-'} | rework=${reworkDepth(tasks, t.meta)}`);
+    console.log(`  - ${t.slug}: ${profLabel(t.meta)} ${statusText(s)} | VERDICT=${(s && s.verdict) || '-'} | rework=${reworkDepth(tasks, t.meta)}`);
     if (!s || !s.status || s.status !== 'DONE') open.push(t.id);
   }
   if (open.length) console.log(`未完成/待处理: ${open.join(', ')}`);
+  const kl = knowledgeLine(absJob);
+  if (kl) console.log(kl);
 }
 
 function cmdReport(args) {
@@ -458,7 +552,7 @@ function cmdReport(args) {
   for (const t of tasks) {
     const s = readSummary(path.join(t.dir, 'summary.md'));
     const st = statusText(s) + (s && s.verdict ? `/${s.verdict}` : '');
-    lines.push(`| ${t.id} | ${(t.meta || {}).profile || '?'} | ${st} | ${((s && s.conclusion) || '').replace(/\|/g, '/').slice(0, 80)} | ${reworkDepth(tasks, t.meta)} |`);
+    lines.push(`| ${t.id} | ${profLabel(t.meta)} | ${st} | ${((s && s.conclusion) || '').replace(/\|/g, '/').slice(0, 80)} | ${reworkDepth(tasks, t.meta)} |`);
     if (!s || s.status !== 'DONE') open.push(`${t.id}(${st})`);
     if (s && /UNVERIFIED/.test(s.text)) unverified.push(t.id);
   }
@@ -483,8 +577,39 @@ function cmdReport(args) {
   if (untracked.length) lines.push(`新增未跟踪文件: ${untracked.length} 个`);
   if (unverified.length) lines.push(`未验证(UNVERIFIED): ${unverified.join(', ')}`);
   if (open.length) lines.push(`遗留未决: ${open.join(', ')}`);
+  const kl = knowledgeLine(absJob);
+  if (kl) lines.push(kl);
   lines.push('提示: 未提交改动可由用户 `git checkout -- <文件>` 还原（调度者不代做）。');
   console.log(lines.join('\n'));
+}
+
+function cmdCurate(args) {
+  const { pos, opt } = parseArgs(args);
+  const [jobDir] = pos;
+  if (!jobDir) die('用法: jobs-ctl.mjs curate <job_dir> [--slot <子智能体名称>]');
+  const absJob = path.resolve(jobDir);
+  if (!readJson(path.join(absJob, 'job.json'))) die(`无效 Job 目录（请先 init）: ${absJob}`);
+  const st = knowledgeState(absJob);
+  if (st.curating) die(`不创建: curate ${st.curating.id} 进行中，待其 verify 后再试`);
+  if (!st.pending.length) die('不创建: 无待沉淀发现');
+  const root = repoRoot();
+  const next = Math.max(0, ...listTasks(absJob).map((t) => Number(t.id.slice(1)))) + 1;
+  const slug = `T${String(next).padStart(2, '0')}-curate`;
+  cmdTaskInit(
+    [
+      jobDir, slug, '--profile', 'explore', '--slot', opt.slot || 'primary',
+      '--role', path.join(SKILL_DIR, 'references', 'curate.md'),
+      '--goal', '把待沉淀的 findings 整合进 knowledge/ 主题文章',
+      '--done', 'findings 已按关联度整合进 knowledge/<主题>.md（tmp/ 写完整文章后 mv -f 覆盖）',
+      '--done', 'output.md 记录每个来源 Task 的去向或丢弃原因'
+    ],
+    {
+      curate: {
+        consumes: Object.fromEntries(st.pending.map((x) => [x.id, x.hash])),
+        findings: st.pending.map((x) => relRef(root, x.file))
+      }
+    }
+  );
 }
 
 function cmdNote(args) {
@@ -530,7 +655,7 @@ function cmdInstall(args) {
 function cmdLint() {
   const read = (rel) => fs.readFileSync(path.join(SKILL_DIR, rel), 'utf8');
   const required = [
-    'SKILL.md', 'protocol/worker.md', 'references/composition.md', 'references/escalation.md',
+    'SKILL.md', 'protocol/worker.md', 'references/composition.md', 'references/escalation.md', 'references/curate.md',
     'workflows/full-cycle.md', 'workflows/plan-review.md', 'workflows/exec-verify.md', 'workflows/diagnose-fix.md', 'workflows/council.md',
     'slots/jobs-primary.md', 'slots/jobs-peer.md', 'slots/jobs-executor.md',
     'maint/authoring.md', 'maint/design-notes.md', 'maint/dry-run.md',
@@ -560,7 +685,7 @@ function cmdLint() {
 }
 
 const [cmd, ...rest] = process.argv.slice(2);
-const COMMANDS = { install: cmdInstall, init: cmdInit, 'task-init': cmdTaskInit, verify: cmdVerify, status: cmdStatus, report: cmdReport, note: cmdNote, lint: cmdLint };
+const COMMANDS = { install: cmdInstall, init: cmdInit, 'task-init': cmdTaskInit, verify: cmdVerify, status: cmdStatus, report: cmdReport, note: cmdNote, curate: cmdCurate, lint: cmdLint };
 if (COMMANDS[cmd]) COMMANDS[cmd](rest);
 else {
   console.log(`用法: jobs-ctl.mjs <${Object.keys(COMMANDS).join('|')}> [args]`);

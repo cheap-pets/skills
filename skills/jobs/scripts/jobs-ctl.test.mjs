@@ -325,3 +325,126 @@ test('install 烘焙 worker.md 并保留已有 model；lint 通过', () => {
   const lint = ctl(repo, ['lint']);
   assert.equal(lint.code, 0, lint.out);
 });
+
+// ---------- 会话级知识沉淀：findings -> curate -> knowledge/ -> KNOWLEDGE.md ----------
+const briefOf = (repo, slug) => fs.readFileSync(path.join(taskDir(repo, slug), 'brief.md'), 'utf8');
+const writeFindings = (repo, slug, text = '- src/a.js#f — 事实\n') => fs.writeFileSync(path.join(taskDir(repo, slug), 'findings.md'), text);
+const KNOW = (repo) => path.join(repo, JOB, 'KNOWLEDGE.md');
+
+// T01 explore 已返回且带 findings，并已建好 T02-curate
+function pendingRepo() {
+  const repo = setup();
+  assert.equal(ctl(repo, taskArgs('T01-scan', 'explore')).code, 0);
+  writeOutput(repo, 'T01-scan');
+  writeSummary(repo, 'T01-scan', done());
+  writeFindings(repo, 'T01-scan');
+  const c = ctl(repo, ['curate', JOB]);
+  assert.equal(c.code, 0, c.out);
+  return repo;
+}
+
+test('knowledge: 运行中的 findings 不计；verify 提示待沉淀；curate 建 Task 并串行', () => {
+  const repo = setup();
+  assert.equal(ctl(repo, taskArgs('T01-scan', 'explore')).code, 0);
+  writeFindings(repo, 'T01-scan');
+  const none = ctl(repo, ['curate', JOB]);
+  assert.equal(none.code, 4);
+  assert.match(none.out, /无待沉淀/);
+  writeOutput(repo, 'T01-scan');
+  writeSummary(repo, 'T01-scan', done());
+  const v = ctl(repo, ['verify', JOB, 'T01']);
+  assert.equal(v.code, 0, v.out);
+  assert.match(v.out, /知识待沉淀: T01 → jobs-ctl curate/);
+  const c = ctl(repo, ['curate', JOB]);
+  assert.equal(c.code, 0, c.out);
+  assert.match(c.out, /T02-curate \| curate \| slot=primary/);
+  const brief = briefOf(repo, 'T02-curate');
+  assert.match(brief, /额外可写: \.jobs\/j1\/knowledge\//);
+  assert.match(brief, /参考输入: .*tasks\/T01-scan\/findings\.md/);
+  assert.match(brief, /角色: .*references\/curate\.md/);
+  assert.match(fs.readFileSync(path.join(repo, JOB, 'INDEX.md'), 'utf8'), /\| T02 \| curate \| primary \|/);
+  const again = ctl(repo, ['curate', JOB]);
+  assert.equal(again.code, 4);
+  assert.match(again.out, /进行中/);
+  assert.match(ctl(repo, ['verify', JOB, 'T01']).out, /curate T02 进行中，稍后/);
+});
+
+test('knowledge: curate 的 verify 不做工作区核对；DONE 后记账并渲染 KNOWLEDGE.md', () => {
+  const repo = pendingRepo();
+  fs.writeFileSync(path.join(repo, 'src/a.js'), 'changed by a concurrent exec\n');
+  fs.writeFileSync(path.join(repo, JOB, 'knowledge/order-pricing.md'), '摘要: 折扣叠加顺序\n范围: src/\n## 数据流\n- src/a.js#f — x\n');
+  writeOutput(repo, 'T02-curate', '- T01 → order-pricing\n');
+  writeSummary(repo, 'T02-curate', done('整合 1 篇'));
+  const v = ctl(repo, ['verify', JOB, 'T02']);
+  assert.equal(v.code, 0, v.out);
+  assert.match(v.out, /VERIFY PASS: T02-curate \| curate/);
+  assert.match(fs.readFileSync(KNOW(repo), 'utf8'), /^- order-pricing \| src\/ \| 折扣叠加顺序 \| 4行$/m);
+  const next = ctl(repo, ['curate', JOB]);
+  assert.equal(next.code, 4);
+  assert.match(next.out, /无待沉淀/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(repo, JOB, 'job.json'), 'utf8')).consumed.T01.length, 12);
+  // 对照：普通只读任务遇到同样的工作区改动仍 exit 2
+  assert.equal(ctl(repo, taskArgs('T03-x', 'explore')).code, 0);
+  fs.writeFileSync(path.join(repo, 'src/a.js'), 'changed again\n');
+  writeOutput(repo, 'T03-x');
+  writeSummary(repo, 'T03-x', done());
+  assert.equal(ctl(repo, ['verify', JOB, 'T03']).code, 2);
+});
+
+test('knowledge: curate 未 DONE 不记账，同一批失败 2 次后放弃且不再提示', () => {
+  const repo = pendingRepo();
+  writeSummary(repo, 'T02-curate', 'STATUS: PARTIAL\n结论: x\n');
+  assert.equal(ctl(repo, ['verify', JOB, 'T02']).code, 0);
+  assert.equal(ctl(repo, ['curate', JOB]).code, 0);
+  writeSummary(repo, 'T03-curate', 'STATUS: BLOCKED(需确认)\n结论: x\n');
+  const v = ctl(repo, ['verify', JOB, 'T03']);
+  assert.equal(v.code, 0, v.out);
+  assert.doesNotMatch(v.out, /知识待沉淀/);
+  const third = ctl(repo, ['curate', JOB]);
+  assert.equal(third.code, 4);
+  assert.match(third.out, /无待沉淀/);
+  assert.match(ctl(repo, ['report', JOB]).out, /已放弃沉淀 T01/);
+});
+
+test('knowledge: 非 blind 任务注入待沉淀 findings 与 KNOWLEDGE.md，review 一律不注入；findings 追加后重新待沉淀', () => {
+  const repo = pendingRepo();
+  assert.equal(ctl(repo, taskArgs('T03-next', 'explore')).code, 0);
+  assert.match(briefOf(repo, 'T03-next'), /参考输入: .*T01-scan\/findings\.md/);
+  assert.equal(ctl(repo, taskArgs('T04-rev', 'review')).code, 0);
+  assert.doesNotMatch(briefOf(repo, 'T04-rev'), /findings\.md|KNOWLEDGE\.md/);
+  fs.writeFileSync(path.join(repo, JOB, 'knowledge/a.md'), '摘要: A\n范围: src/\n');
+  writeOutput(repo, 'T02-curate');
+  writeSummary(repo, 'T02-curate', done());
+  assert.equal(ctl(repo, ['verify', JOB, 'T02']).code, 0);
+  assert.equal(ctl(repo, taskArgs('T05-later', 'design')).code, 0);
+  const b = briefOf(repo, 'T05-later');
+  assert.match(b, /KNOWLEDGE\.md/);
+  assert.doesNotMatch(b, /findings\.md/);
+  writeFindings(repo, 'T01-scan', '- src/a.js#f — 事实\n- 坑: x → y\n');
+  assert.match(ctl(repo, ['verify', JOB, 'T01']).out, /知识待沉淀: T01/);
+});
+
+test('knowledge: --rework 不以 curate Task 为父；status 显示知识状态', () => {
+  const repo = pendingRepo();
+  const r = ctl(repo, taskArgs('T03-x', 'explore', ['--rework']));
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /rework-of=T01/);
+  const s = ctl(repo, ['status', JOB]).out;
+  assert.match(s, /T02-curate: curate RUNNING/);
+  assert.match(s, /知识: 待沉淀 T01；curate T02 进行中/);
+});
+
+test('KNOWLEDGE.md: 无文章不生成；缺摘要与超长告警；旧 Job 无 knowledge/ 也能渲染', () => {
+  const repo = setup();
+  assert.ok(!fs.existsSync(KNOW(repo)));
+  fs.rmSync(path.join(repo, JOB, 'knowledge'), { recursive: true, force: true });
+  const long = '摘要: 长文\n范围: src/, docs/\n' + Array.from({ length: 99 }, (_, i) => `- l${i}`).join('\n') + '\n';
+  fs.mkdirSync(path.join(repo, JOB, 'knowledge'));
+  fs.writeFileSync(path.join(repo, JOB, 'knowledge/a-long.md'), long);
+  fs.writeFileSync(path.join(repo, JOB, 'knowledge/b-bare.md'), '没有头部\n');
+  assert.equal(ctl(repo, taskArgs('T01-x', 'explore')).code, 0);
+  const idx = fs.readFileSync(KNOW(repo), 'utf8');
+  assert.match(idx, /^- a-long \| src\/, docs\/ \| 长文 \| 101行 ⚠超长$/m);
+  assert.match(idx, /^- b-bare \| - \| ⚠缺摘要 \| 1行$/m);
+  assert.match(briefOf(repo, 'T01-x'), /参考输入: .*KNOWLEDGE\.md/);
+});
