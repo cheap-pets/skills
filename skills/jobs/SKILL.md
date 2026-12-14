@@ -50,7 +50,7 @@ disable-model-invocation: true
 ## 调度循环
 
 **1. 初始化 / 恢复**
-- 新 Job：`jobs-ctl init .jobs/<YYYYMMDD>-<slug> [--workflow <preset>] [--allow <路径,..>]`，并提示将 `.jobs/` 加入 `.gitignore`；命中预设读对应 workflow。`--allow` 放行 Task 可写路径。
+- 新 Job：`jobs-ctl init .jobs/<YYYYMMDD>-<slug> [--workflow <preset>] [--allow <路径,..>]`；将 `.jobs/` 加入 `.gitignore`，命中预设读 workflow。`--allow` 仅豁免 diff，不授予写权限。
 - 恢复：`jobs-ctl status <job_dir>`，有未完成 Task 先问用户是否接续。
 - 仅当完成判据模糊或存在影响目标/范围/关键设计的分叉时，向用户澄清一次。
 
@@ -73,7 +73,7 @@ jobs-ctl task-init <job_dir> <Txx-slug> --profile <explore|design|exec|review> \
 > 你是 jobs 槽位子智能体。Task 目录：`<task_dir>`。先读其中 `brief.md`。追加约束：`<无 | 接续 | 并行 | 其他收紧约束>`。
 
 - 并行仅限互不依赖的只读任务：连续 `task-init` 后同一条消息派发并注明 `并行`；`exec` 不并行。
-- 知识沉淀：`verify` 提示 `知识待沉淀` 时，下次派发的同一条消息里附带 `jobs-ctl curate <job_dir>`（可与任一任务并行；curate 间串行；无下一任务不派；失败不接续、不打断用户）。
+- 知识沉淀：`verify` 提示 `知识待沉淀` 后，下次派发附 `jobs-ctl curate <job_dir>`；可与普通任务并行，curate 间串行；无后续任务不派；失败不续跑、不阻断主线，同批失败 2 次放弃。
 
 **3. 门禁与推进**：返回后立即 `jobs-ctl verify <job_dir> <Txx>`。
 
@@ -86,7 +86,7 @@ jobs-ctl task-init <job_dir> <Txx-slug> --profile <explore|design|exec|review> \
 
 `PARTIAL` / `BLOCKED` / `REJECT` 按预设或 `composition.md` 的转移规则推进，不自行拍板。人工确认、范围变更等取舍用 `jobs-ctl note <job_dir> "<内容>"` 记入 `decisions.md`。全部完成后 `jobs-ctl report <job_dir>` 收尾。
 
-门禁是派发前快照加返回后 diff 的事后检测，不是沙箱；高风险 exec 使用 `git worktree`。
+门禁只做派发前快照与返回后 diff，不是沙箱；高风险 exec 用 `git worktree`。
 
 ## Job 目录（`.jobs/<YYYYMMDD>-<slug>/`）
 

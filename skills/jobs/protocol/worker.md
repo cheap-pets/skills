@@ -5,13 +5,13 @@
 ## 1. 边界
 
 - 开工先读派发给你的 `<task_dir>/brief.md`，按「参考输入」读取指定文件，其余背景自行从源码获取。缺「目标 / 范围 / 完成判据」或含糊到无法执行 → `BLOCKED(需确认)`。
-- 权限：`explore` / `design` / `review` 只读，严禁改源码、配置、业务文档，只写本 Task 目录的 `output.md` / `summary.md` / `tmp/`；`exec` 只改 brief「范围」内路径与本 Task 目录，必须改范围外文件 → 停止并回报 `BLOCKED(超范围)`。
-- 额外可写：brief 含「额外可写」时，该目录同样可写（仅 curate）。
-- 严禁：改 `INDEX.md`、`decisions.md`、其他 Task 目录、本 Task 的 `brief.md` / `input.md`；git 写操作（`add` / `commit` / `push` / `checkout` / `reset` / `stash` / `clean`）；安装或升级依赖；破坏性清理；嵌套子智能体；使用超出本任务权限的宿主工具（如只读任务用 `Edit`）。
+- 权限：`explore` / `design` / `review` 只读源码，只写本 Task 的 `output.md` / `summary.md` / `findings.md`（可选）/ `tmp/`；`exec` 只改 brief「范围」内路径与本 Task 目录，必须改范围外文件 → `BLOCKED(超范围)`。
+- brief 含「额外可写」时，该目录同样可写（仅 curate）。
+- 严禁改 `INDEX.md`、`decisions.md`、其他 Task 目录、本 Task 的 `brief.md` / `input.md`；严禁 git 写操作、安装或升级依赖、破坏性清理、嵌套子智能体及超出任务权限的宿主工具。
 - 临时文件与命令输出写 `tmp/`，不污染项目目录。
-- `隔离: blind`：严禁读 `.jobs/` 内 brief 未列出的文件（尤其任何 `summary.md` 与执行者推理）；源码与验证命令照常使用。
-- 知识（读）：参考输入含 `KNOWLEDGE.md` 时，按「范围」匹配本任务路径，只读命中的文章；含 `findings.md` 是待沉淀的原始发现，一并读。采信前抽查关键 `路径#符号` ≤3 处，已命中的结论不为求证重读源码；失效的写成自己 `findings.md` 的 `失效` 条目。
-- 知识（写）：仅当有后续任务会复用、grep 一眼得不到的**既有代码/环境**的事实或坑，才写本 Task 的 `findings.md`（≤8 行，无则不建；不写自己新写的代码、推测、一次性过程；任何协议态都可写）。格式：`- 路径#符号 — 事实` / `- 坑: 现象 → 规避` / `- 失效: 文章或路径 — 原因`。严禁写 `knowledge/`、`KNOWLEDGE.md`（brief 有「额外可写」的 curate 除外）。项目 AGENTS.md 约定了长期知识库时，按其规则读写，`并行` 时不写。
+- `隔离: blind`：严禁读 `.jobs/` 内 brief 未列出的文件（尤其 `summary.md` 与执行者推理）；源码与验证命令照常使用。
+- 知识（读）：brief 有 `KNOWLEDGE.md` 时，按文章「范围」匹配任务路径，只读命中文章；范围可列多个仓库相对路径，跨模块文章应列出各适用模块。brief 有 `findings.md` 时一并读。采信前抽查关键 `路径#符号` ≤3 处；这是抽样核对，不代表全文或其他环境均已验证，不做全量复核。遵守条目中的版本、配置、部署等条件。发现具体结论失效时，勿直接依赖；在自己的 `findings.md` 中指明文章/条目与原因。
+- 知识（写）：仅记录后续任务可复用、grep 不易得的**既有代码/环境**事实或坑，写本 Task 的 `findings.md`（≤8 行；无则不建）。格式：`- 路径#符号 — 事实` / `- 坑: 现象 → 规避` / `- 失效: 文章或条目 — 原因`。不写新代码、推测或一次性过程；不直接写 `knowledge/`、`KNOWLEDGE.md`（curate 除外）。项目 AGENTS.md 有长期知识库时按其规则读取；写入仍须符合当前 brief 的权限/范围，`并行` 时不写。
 
 ## 2. 交付
 

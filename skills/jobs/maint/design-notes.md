@@ -23,20 +23,16 @@
 目标是发现“模型 worker 误改了范围外文件”，而不是防御 worker 篡改自己的权限。因此：
 
 - `task-init` 把范围和 `HEAD` 写入 `task.json`，把工作区脏文件快照写入 `pre.json`；`verify` 重新快照做差集。`.jobs/`、`.git`、`node_modules` 不参与快照，所以并行只读任务各自 `verify` 不会互相误报。
-- 范围外的**已有文件**被改动或删除 → exit 2；范围外**新增的未跟踪文件**只告警且不混入 `tmp/changed.txt`（避免构建产物/临时文件污染盲审清单），范围内变更写入 `tmp/changed.txt` 供 review 使用。
-- 已否决并删除：brief 哈希封存与锁定字段、`.control/` 隔离、快照校验和、并行批次联合封存与 `verify --batch`、符号链接遍历、`ignore.txt` / `--sync-ignore`、无 git 降级模式、`resume` 计数。门禁不是 OS 级 ACL，能执行 shell 的 worker 仍可能越界，高风险任务依赖 `git worktree` 或宿主沙箱。
+- 范围外的**已有文件**被改动或删除 → exit 2；范围外**新增的未跟踪文件**只告警且不混入 `tmp/changed.txt`；范围内变更写入 `tmp/changed.txt` 供 review 使用。
+- 已否决并删除：brief 哈希封存与锁定字段、`.control/` 隔离、快照校验和、并行批次联合封存与 `verify --batch`、符号链接遍历、`ignore.txt` / `--sync-ignore`、无 git 降级模式、`resume` 计数。门禁不是 OS 级 ACL；高风险任务依赖 `git worktree` 或宿主沙箱。
 
 ## 6. 一套返工口径
 
 连续返工链深度，`task-init --rework` 自动以最新同类 Task 为父，单链上限 2。design 与 exec 因 profile 不同而链独立。设计受阻回路只是“对最新 design 的一次返工”。
 
-## 7. 两层知识：长期归项目知识库，会话级走 findings → curate → knowledge/
+## 7. 两层知识的职责
 
-长期知识（坑、模式、约定）仍由项目知识库承载：worker 按项目 AGENTS.md 读写，目录经 `init --allow` 放行，并行 worker 不写。会话级知识解决另一件事：同一 Job 内后续任务不再重复读码求证、不再重复踩坑。机制：
-
-- **记录**：任务 worker 只在 `tasks/Txx/findings.md` 记原料（≤8 行：既有代码/环境的事实、坑、失效项），不碰 `knowledge/`。
-- **沉淀**：`verify` 探测到待沉淀 → 调度者随下一次派发附带 `jobs-ctl curate`；唯一写入者 curate 按关联度把发现整合进 `knowledge/<主题>.md`（一篇一个主题，原地改写）。
-- **读取**：脚本从各文章头（摘要、范围）派生 `KNOWLEDGE.md`；`task-init` 把它与未沉淀的 findings 写入非 blind 任务的参考输入。调度者不读、不转述。无知识时 brief 不含任何知识引用。
+长期知识（坑、模式、约定）仍由项目知识库承载，worker 按项目 `AGENTS.md` 读取；写入须符合当前 Task 的 brief 权限/范围，并行 worker 不写。`init --allow` 只豁免 verify diff，不扩展 worker 写权限。会话级知识只服务于同一 Job 内后续 Task 的复用，不替代项目知识库；流程与约束见 §10。
 
 ## 8. 有意不带回的能力
 
@@ -44,17 +40,20 @@ TDD / 逐片 / 规范审查开关矩阵、`r_base` 锚点、cross-review、片�
 
 ## 9. 与 dev-pipeline / outsource 的关系
 
-`jobs` 由两者合并而来。槽位命名为 `jobs-*`，不与 `pipeline-*` 冲突；若 `jobs` 取代两者，旧 skill 应标 deprecated，避免三个调度 skill 同时被触发。`outsource` 的会话内知识沉淀由 §7 / §10 的机制替代，其后删除。
+`jobs` 由两者合并而来。槽位命名为 `jobs-*`，不与 `pipeline-*` 冲突；若 `jobs` 取代两者，旧 skill 应标 deprecated，避免三个调度 skill 同时被触发。`outsource` 的会话内知识沉淀由 §10 的机制替代，其后删除。
 
-## 10. 会话级知识沉淀：已定取舍
+## 10. 会话级知识沉淀：实现与边界
 
-- **知识不放 summary，也不分散在各 Task**：知识会更新，跨 Task 的原地更新别扭；summary 是一次性状态报告。findings 只是暂存的原料。
-- **单写者 curate**：并行任务各写自己的 findings，天然无冲突；归档需要语义判断，交给专职 worker，而不是让每个任务 worker 承担合并。
-- **无阈值**：有待沉淀就随下一次派发触发（一个会话里知识产出本来就少）。curate 不阻塞主线，可与任一任务并行，curate 之间串行；没有下一任务就不派。
-- **原子替换**：curate 在自己的 `tmp/` 写完整文章后 `mv -f` 覆盖，读者看到的永远是完整的旧版或新版；主题文件名稳定，无需“换文件再改索引”。
-- **索引是派生物**：`KNOWLEDGE.md` 由脚本在 `task-init` 与 `verify` 时从文章头渲染，一行一篇（主题｜范围｜摘要｜行数），不手工维护。头字段只留「摘要」「范围」：范围用于匹配；不设「更新」「验证于」，由使用方抽查 `路径#符号` 兜底，少一项维护。超长（>100 行）、缺摘要、主题数 >20 在索引里告警。
-- **记账用内容哈希**：已消费记在 `job.json` 的 `consumed`；接续追加 findings 后哈希变化，自动重新待沉淀。curate 未 DONE 不记账；同一批失败 2 次放弃，不打断用户。
-- **curate 的 verify 不做工作区核对**：它只写 `.jobs/`，且可与 `exec` 并行，并行期工作区 diff 无法归因。其越界改源码由同期 `exec` 的范围核对间接覆盖，单独运行时只靠协议自律。
-- **盲审不读不注入**：review 的 brief 不含 `KNOWLEDGE.md` / `findings.md`。
-- **findings 只记既有代码/环境事实**：因此不需要“REJECT 暂缓沉淀”（要建立 exec 与 review 的对应关系，且会挡住返工最需要的坑）。
-- **未采用**：把待沉淀 findings 内联进索引（内容重复、状态易乱）；按范围过滤注入（十来篇内没必要，需要时再加）。
+- **记录**：worker 仅把后续任务可复用、grep 不易得的既有代码/环境事实、坑或失效项写入自己的 `findings.md`（≤8 行）；不写新代码、推测或一次性过程。findings 是原料，不是知识文章。
+- **沉淀**：`verify` 提示待沉淀后，调度者随下一次正常派发附带 `jobs-ctl curate`；curate 是唯一知识写入者，按关联度整合到 `knowledge/<主题>.md`。没有后续 Task 时不单独派 curate；失败不阻断主线，同批失败 2 次后脚本放弃。
+- **读取**：脚本从文章头的「摘要」「范围」派生 `KNOWLEDGE.md`。非 blind Task 会收到索引和未沉淀 findings refs；不按范围过滤注入，由 worker 自行匹配范围、只读命中文章。blind review 不注入也不读取会话级知识；调度者不读、不转述。
+- **范围**：仍使用逗号分隔的仓库相对路径；跨模块适用时列出实际适用模块。范围只描述适用边界，不用标签、通配式“全仓”或语义检索扩展。
+- **核实与条件**：worker/curate 对关键 `路径#符号` 抽查最多 3 处。抽查只是抽样，不代表全文或其他环境已验证；版本、配置、部署等限制写在对应知识条目附近，不增加置信度、更新时间或验证状态字段。
+- **失效修订**：确认某条知识失效时，只改写或删除该陈述，保留同篇仍成立的内容；仅当整篇不再有复用价值时才删除文章。未核实的关键事项标 `PARTIAL`，不写成事实，也不被记账。
+- **单写者与原子替换**：并行任务各写自己的 findings；curate 间串行。curate 在自己的 `tmp/` 写完整文章后 `mv -f` 覆盖，避免读者看到半篇文章。
+- **索引与记账**：`KNOWLEDGE.md` 在 `task-init` / `verify` 时按每篇一行生成（主题｜范围｜摘要｜行数）；只保留「摘要」「范围」两个头字段。超长（>100 行）、缺摘要、主题数 >20 时告警。`job.json` 用 findings 内容哈希记录消费；只有 curate `DONE` 才记账，追加 findings 会重新待沉淀；同批失败 2 次后放弃。
+- **已知取舍**：curate 的 `verify` 不做工作区与 HEAD 核对，因为它只写 `.jobs/` 且可与 `exec` 并行；review 的 brief 不含知识引用。当前不做按范围过滤注入、自动巡检、过期机制、标签或向量检索；真实任务证明现有方式不足后再考虑。
+
+## 11. 有意未采用的扩展
+
+未把待沉淀 findings 内联进索引（避免重复与状态混乱）；未建立多级主题、置信度、更新时间、独立验证状态或自动失效流程。知识文章保持少量、可读、可由后续任务实际复用。
