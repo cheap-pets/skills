@@ -33,7 +33,7 @@ npx skills add git@github.com:cheap-pets/skills.git --skill dev-pipeline
 | [code-restruct](./skills/code-restruct) | 2026-11-18 |
 | [just-enough](./skills/just-enough) | 2026-11-19 |
 | [outsource](./skills/outsource) | 2026-11-25 |
-| [jobs](./skills/jobs) | 2026-12-14 |
+| [jobs](./skills/jobs) | 2026-12-20 |
 
 
 

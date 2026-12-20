@@ -476,3 +476,121 @@ test('KNOWLEDGE.md: 无文章不生成；缺摘要与超长告警；旧 Job 无 
   assert.match(idx, /^- b-bare \| - \| ⚠缺摘要 \| 1行$/m);
   assert.match(briefOf(repo, 'T01-x'), /参考输入: .*KNOWLEDGE\.md/);
 });
+
+test('verify: review DONE 输出相对路径与全量问题索引（含 U1），且位于告警与待沉淀之后', () => {
+  const repo = pendingRepo();
+  ctl(repo, taskArgs('T03-r', 'review'));
+  fs.writeFileSync(path.join(repo, 'extra.tmp'), 'x\n');
+  const items = Array.from({ length: 17 }, (_, i) => `- Mi${i + 1} src/f${i}.js:${i + 1} — 问题${i + 1}`);
+  const out = [
+    '# 评审',
+    '',
+    '## 问题索引',
+    '统计: Blocker 0 | Major 0 | Minor 17 | UNVERIFIED 1',
+    '- U1 接口超时 — 未能复验',
+    ...items,
+    '',
+    '## 详述',
+    '- U1 详情'
+  ].join('\n');
+  writeOutput(repo, 'T03-r', out);
+  writeSummary(repo, 'T03-r', `${done('存在未验证项')}VERDICT: REJECT\n`);
+  const v = ctl(repo, ['verify', JOB, 'T03']);
+  assert.equal(v.code, 0, v.out);
+  assert.match(v.out, /\| 输出=\.jobs\/j1\/tasks\/T03-r\/output\.md/);
+  const warnPos = v.out.indexOf('! 范围外新增未跟踪文件: extra.tmp');
+  const knowPos = v.out.indexOf('知识待沉淀:');
+  const idxPos = v.out.indexOf('  问题索引:');
+  assert.ok(warnPos > 0 && knowPos > warnPos && idxPos > knowPos, v.out);
+  assert.match(v.out, /- U1 接口超时 — 未能复验/);
+  for (let i = 1; i <= 17; i++) assert.match(v.out, new RegExp(`- Mi${i} src/f${i - 1}\\.js:${i} — 问题${i}`));
+  assert.doesNotMatch(v.out, /- U1 详情/);
+});
+
+test('verify: 问题索引结构容错（### 子标题、空行/---、CRLF、181 码点截断、### 问题索引跳过）', () => {
+  const repo = setup();
+  ctl(repo, taskArgs('T01-r', 'review'));
+  const longLine = '- B1 ' + '中'.repeat(195);
+  const out = [
+    '## 问题索引',
+    '',
+    '---',
+    '### Blocker',
+    longLine,
+    '- M1 [既有] a.js:1 — 保留',
+    '',
+    '## 判据核验',
+    '- 不应出现'
+  ].join('\r\n');
+  writeOutput(repo, 'T01-r', out);
+  writeSummary(repo, 'T01-r', `${done('有阻塞')}VERDICT: REJECT\n`);
+  const v1 = ctl(repo, ['verify', JOB, 'T01']);
+  assert.equal(v1.code, 0, v1.out);
+  const lines = v1.out.split(/\r?\n/);
+  const hit = lines.find((l) => l.startsWith('  - B1 '));
+  assert.ok(hit, v1.out);
+  assert.equal(Array.from(hit.slice(2)).length, 181);
+  assert.ok(hit.endsWith('…'));
+  assert.match(v1.out, /### Blocker/);
+  assert.match(v1.out, /- M1 \[既有\] a\.js:1 — 保留/);
+  assert.doesNotMatch(v1.out, /---/);
+  assert.doesNotMatch(v1.out, /不应出现/);
+
+  ctl(repo, taskArgs('T02-r', 'review'));
+  writeOutput(repo, 'T02-r', '### 问题索引\n- B1 不合规层级\n### 其他\n');
+  writeSummary(repo, 'T02-r', `${done('过')}VERDICT: PASS\n`);
+  const v2 = ctl(repo, ['verify', JOB, 'T02']);
+  assert.equal(v2.code, 0, v2.out);
+  assert.match(v2.out, /\| 输出=\.jobs\/j1\/tasks\/T02-r\/output\.md/);
+  assert.doesNotMatch(v2.out, /问题索引:/);
+
+  ctl(repo, taskArgs('T03-r', 'review'));
+  writeOutput(repo, 'T03-r', '## 问题索引\n\n---\n\n## 正文\n');
+  writeSummary(repo, 'T03-r', `${done('空索引')}VERDICT: PASS\n`);
+  const v3 = ctl(repo, ['verify', JOB, 'T03']);
+  assert.equal(v3.code, 0, v3.out);
+  assert.doesNotMatch(v3.out, /问题索引:/);
+});
+
+test('verify: PARTIAL/BLOCKED 不打印输出路径与索引；非 review（含 curate）不提取索引', () => {
+  const repo = setup();
+  const indexed = '## 问题索引\n统计: Blocker 1 | Major 0 | Minor 0 | UNVERIFIED 0\n- B1 x.js:1 — 错\n';
+  ctl(repo, taskArgs('T01-r', 'review'));
+  writeOutput(repo, 'T01-r', indexed);
+  writeSummary(repo, 'T01-r', 'STATUS: PARTIAL\n结论: 中断\n');
+  const vp = ctl(repo, ['verify', JOB, 'T01']);
+  assert.equal(vp.code, 0, vp.out);
+  assert.doesNotMatch(vp.out, /\| 输出=/);
+  assert.doesNotMatch(vp.out, /问题索引:/);
+
+  writeSummary(repo, 'T01-r', 'STATUS: BLOCKED(需确认)\n结论: 环境受阻\n');
+  const vb = ctl(repo, ['verify', JOB, 'T01']);
+  assert.equal(vb.code, 0, vb.out);
+  assert.doesNotMatch(vb.out, /\| 输出=/);
+  assert.doesNotMatch(vb.out, /问题索引:/);
+
+  ctl(repo, taskArgs('T02-x', 'explore'));
+  writeOutput(repo, 'T02-x', indexed);
+  writeSummary(repo, 'T02-x', done('探测完成'));
+  fs.writeFileSync(path.join(taskDir(repo, 'T02-x'), 'findings.md'), '- a.js#x — 事实\n');
+  const vx = ctl(repo, ['verify', JOB, 'T02']);
+  assert.equal(vx.code, 0, vx.out);
+  assert.match(vx.out, /\| 输出=\.jobs\/j1\/tasks\/T02-x\/output\.md/);
+  assert.doesNotMatch(vx.out, /问题索引:/);
+
+  ctl(repo, taskArgs('T03-d', 'design'));
+  writeOutput(repo, 'T03-d', indexed);
+  writeSummary(repo, 'T03-d', done('设计完成'));
+  const vd = ctl(repo, ['verify', JOB, 'T03']);
+  assert.equal(vd.code, 0, vd.out);
+  assert.match(vd.out, /\| 输出=\.jobs\/j1\/tasks\/T03-d\/output\.md/);
+  assert.doesNotMatch(vd.out, /问题索引:/);
+
+  assert.equal(ctl(repo, ['curate', JOB]).code, 0);
+  writeOutput(repo, 'T04-curate', indexed);
+  writeSummary(repo, 'T04-curate', done('沉淀完成'));
+  const vc = ctl(repo, ['verify', JOB, 'T04']);
+  assert.equal(vc.code, 0, vc.out);
+  assert.match(vc.out, /\| 输出=\.jobs\/j1\/tasks\/T04-curate\/output\.md/);
+  assert.doesNotMatch(vc.out, /问题索引:/);
+});

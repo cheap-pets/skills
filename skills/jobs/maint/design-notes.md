@@ -14,6 +14,8 @@
 
 盲审要读的方案/问题清单，与执行者的自检结论不能在同一个文件。`output.md` 是可被盲审读取的交付物；`summary.md` 是状态报告，`blind` 任务永不读它。`exec` 的交付物是代码改动，不另写 `output.md`。回传只有 1 行，其余信息落在 `summary.md`。
 
+`review` 存在问题时在 `output.md` 顶部写平铺 `## 问题索引`（含 `UNVERIFIED` / `U1`，放 `worker.md` §2 防 `--role` 覆盖），由 `jobs-ctl verify` 在 `DONE` 时于 `warns`/`知识待沉淀` 后全量提取打印（过滤空行/`---`，单行 >180 码点截断）；`summary.md` 与回传不再重复罗列条目；仅剩 `[既有]` 的 `REJECT` 由 `SKILL.md:87` 统一规定交用户取舍并记 `decisions.md`。已否决：`findings.json`（与知识沉淀 `findings.md` 撞名 + 双写易错）、独立 `issues.md`（不省调度者上下文 + 双文件与跨文件 ID 错位风险；`summary.md` 限 ≤12 行亦放不下）、`--from-findings`（违背零拷贝）、`jobs-ctl digest`（可用 `verify` 直出替代）、`batch_owner` 字段、B7（跳过 `verify` 违背零信任）。
+
 ## 4. 不并行 `exec`
 
 并行写需要范围并集校验与集成收口；快照差集无法区分并行 exec 各自的改动。只读任务并行即可满足 `council` 与双审；需要真并行写，用 `git worktree` 开独立 Job。

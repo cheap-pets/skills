@@ -21,4 +21,4 @@
 
 ## 结束
 
-- 汇总最终 `VERDICT`、分级问题清单与最新修订稿路径（如有）。
+- 汇报最终 `VERDICT`、`summary.md` 结论；把该 review 的问题索引整段转述一次（如有），并附 review `output.md` 与最新修订稿路径（如有）。

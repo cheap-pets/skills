@@ -160,6 +160,23 @@ function readSummary(file) {
   };
 }
 
+const ISSUE_LINE_MAX = 180;
+
+function extractIssueIndex(text) {
+  const m = /^##\s*问题索引\s*$/m.exec(text);
+  if (!m) return [];
+  const rest = text.slice(m.index + m[0].length).replace(/^\r?\n/, '').split(/\r?\n/);
+  const lines = [];
+  for (const raw of rest) {
+    if (/^#{1,2}\s/.test(raw)) break;
+    const line = raw.trimEnd();
+    if (!line.trim() || /^\s*-{3,}\s*$/.test(line)) continue;
+    const chars = Array.from(line);
+    lines.push(chars.length > ISSUE_LINE_MAX ? chars.slice(0, ISSUE_LINE_MAX).join('') + '…' : line);
+  }
+  return lines;
+}
+
 const statusText = (s) => (s && s.status ? `${s.status}${s.type ? `(${s.type})` : ''}` : 'RUNNING');
 
 function reworkDepth(tasks, meta) {
@@ -475,6 +492,8 @@ function cmdVerify(args) {
   if (head !== t.meta.head) violations.push(`Git HEAD 变化（${t.meta.head.slice(0, 7)} -> ${head.slice(0, 7)}）`);
 
   const sum = readSummary(path.join(t.dir, 'summary.md'));
+  const outPath = path.join(t.dir, 'output.md');
+  let outText = '';
   const problems = [];
   if (!sum) problems.push('summary.md 缺失（子智能体未完成或中断）');
   else {
@@ -482,8 +501,8 @@ function cmdVerify(args) {
     if (sum.status === 'BLOCKED' && !sum.type) problems.push('BLOCKED 必须带类型：BLOCKED(超范围|设计缺口|前提不成立|需确认)');
     if (t.meta.profile === 'review' && sum.status === 'DONE' && !sum.verdict) problems.push('review 的 summary.md 缺少 VERDICT: PASS|REJECT');
     if (sum.status === 'DONE' && t.meta.profile !== 'exec') {
-      const out = path.join(t.dir, 'output.md');
-      if (!fs.existsSync(out) || !fs.readFileSync(out, 'utf8').trim()) problems.push(`${t.meta.profile} 任务 STATUS=DONE 时必须产出非空 output.md`);
+      outText = fs.existsSync(outPath) ? fs.readFileSync(outPath, 'utf8') : '';
+      if (!outText.trim()) problems.push(`${t.meta.profile} 任务 STATUS=DONE 时必须产出非空 output.md`);
     }
   }
   renderIndex(absJob);
@@ -507,15 +526,24 @@ function cmdVerify(args) {
     writeFile(jf, JSON.stringify(job, null, 2));
   }
   renderKnowledge(absJob);
+  const hasOut = sum.status === 'DONE' && t.meta.profile !== 'exec' && !!outText.trim();
   console.log(
     `[jobs-ctl] VERIFY PASS: ${t.slug} | ${profLabel(t.meta)} | STATUS=${statusText(sum)} | VERDICT=${sum.verdict || '-'} | 变更=${changed.length}` +
       (changed.length ? ' | 清单=tmp/changed.txt' : '') +
-      (sum.scope ? ` | 建议范围=${sum.scope}` : '')
+      (sum.scope ? ` | 建议范围=${sum.scope}` : '') +
+      (hasOut ? ` | 输出=${relRef(root, outPath)}` : '')
   );
   warns.slice(0, 5).forEach((w) => console.log(`  ! 范围外新增未跟踪文件: ${w}`));
   if (warns.length > 5) console.log(`  ! …另有 ${warns.length - 5} 个`);
   const ks = knowledgeState(absJob);
   if (ks.pending.length) console.log(`  知识待沉淀: ${ks.pending.map((x) => x.id).join(',')}${ks.curating ? `（curate ${ks.curating.id} 进行中，稍后）` : ` → jobs-ctl curate ${jobDir}`}`);
+  if (hasOut && t.meta.profile === 'review') {
+    const idxLines = extractIssueIndex(outText);
+    if (idxLines.length) {
+      console.log('  问题索引:');
+      for (const l of idxLines) console.log(`  ${l}`);
+    }
+  }
 }
 
 function cmdStatus(args) {

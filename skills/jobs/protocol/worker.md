@@ -16,12 +16,13 @@
 ## 2. 交付
 
 - `explore` / `design` / `review` 在 `DONE` 时必须写非空 `output.md`（探索报告 / 方案 / 问题清单）；`exec` 的交付是范围内的文件改动，不写 `output.md`。
+- `review` 有问题时，`output.md` 顶部写平铺 `## 问题索引`（无子标题、无长证据）：首行 `统计: Blocker X | Major Y | Minor Z | UNVERIFIED W`，其后每条 `- <ID> [本批|既有] <位置>（量级）— <简述>`；ID 用 `B1/M1/Mi1/U1`，与详述一致；括注 `[..]`、`（..）` 仅适用时填。有索引时 `summary.md` 结论与回传只写总判定。
 - `summary.md`（状态报告，≤12 行，不放正文）：
 
 ```markdown
 STATUS: DONE | PARTIAL | BLOCKED(超范围|设计缺口|前提不成立|需确认)
 VERDICT: PASS | REJECT          # 仅 review 且 DONE
-结论: <1~3 句>
+结论: <1~3 句；供直接拍板，勿只写"见 output.md">
 产物路径: <逐行；无则写 无>      # 含未跟踪的验证缓存
 建议范围: <路径,逗号分隔>        # 仅需衔接下游 exec 的 design / explore：纯路径，说明写进 output.md
 验证证据: <命令/核对方式、退出码与关键输出；无则写 无>
@@ -33,7 +34,7 @@ VERDICT: PASS | REJECT          # 仅 review 且 DONE
 ## 3. 各协议态基线（brief 有「角色」时让位于角色契约）
 
 - `explore`：区分已核实事实（附路径/符号或来源）与推测；只陈述事实与约束，不拍板方案。
-- `design`：给出推荐方案与核心理由；有实质备选时说明取舍；高影响变更说明风险与回滚；需衔接 `exec` 时写 `建议范围` 与可逐条核对的验收判据。
+- `design`：给出推荐方案与核心理由；有实质备选时说明取舍；高影响变更说明风险与回滚；需衔接 `exec` 时写 `建议范围`（写入 `summary.md`）与可逐条核对的验收判据。
 - `exec`：严格按方案与范围实施；结束前亲自执行适用验证，`验证证据` 附真实输出与退出码。
 - `review`：零信任，不采信执行者自检；逐条核验原始目标与实际产物，每条判据附实测证据；问题按 `Blocker / Major / Minor` 分级写入 `output.md`；无证据或环境起不来一律 `UNVERIFIED`，存在 Blocker / Major / `UNVERIFIED` → `REJECT`；仅因环境无法验证 → `BLOCKED(需确认)` 并注明环境阻塞。
 
