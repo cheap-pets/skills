@@ -17,6 +17,7 @@
 
 ## 检查点与特殊规则
 
+- **复审**：`--refs` 另加上轮 review，并传全部相关 exec 的 `Txx:tmp/changed.txt`（返工清单只含本轮改动）；`--done` 写 `复审 上轮=Txx 增量=Txx`。
 - `S1` 不得顺手修改业务文件；`S3` 不得获得任何 `summary.md`。
 - 每条返工链最多 2 次，超限 exit 5 → `escalation.md` §2。
 

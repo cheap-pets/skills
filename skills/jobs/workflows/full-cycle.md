@@ -19,6 +19,8 @@
 ## 检查点与特殊规则
 
 - **人工检查点**：`S3` `PASS` 后向用户呈报最新 design 的 `output.md` 路径（`verify` 已输出）、`summary.md` 结论与 `建议范围`（若带遗留项索引则一并整段转述一次），确认后才进 `S4`；设计因 `BLOCKED` 回路修订后同样重新确认。
+- **方案复审（S3）**：返工后的 review，`--refs` 另加上轮 review 与上版产物，`--done` 写 `复审 上轮=Txx`。首审仅对总体大且同质的判据标「抽样」。
+- **验收复审（S5）**：`--refs` 另加上轮 review，并传全部相关 exec 的 `Txx:tmp/changed.txt`（返工清单只含本轮改动）；`--done` 写 `复审 上轮=Txx 增量=Txx`。
 - **防锚定**：review 不得获得任何 `summary.md`（`task-init` 拦截）。
 - **并行扩展**：`S1` 可拆为多个并行 explore；`S5` 可并行双审（规范审 + 验收审，`--role` 不同）。
 - 返工用 `--rework`，每条链最多 2 次，超限 exit 5 → `escalation.md` §2。

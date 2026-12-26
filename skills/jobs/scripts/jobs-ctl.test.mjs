@@ -594,3 +594,39 @@ test('verify: PARTIAL/BLOCKED 不打印输出路径与索引；非 review（含 
   assert.match(vc.out, /\| 输出=\.jobs\/j1\/tasks\/T04-curate\/output\.md/);
   assert.doesNotMatch(vc.out, /问题索引:/);
 });
+
+const readBrief = (repo, slug) => fs.readFileSync(path.join(taskDir(repo, slug), 'brief.md'), 'utf8');
+const writeTaskFile = (repo, slug, rel, text) => {
+  const f = path.join(taskDir(repo, slug), rel);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, text);
+};
+
+test('blind: 只注入已返回 Task 的 env 行，去重，不带其他 findings 与路径', () => {
+  const repo = setup();
+  ctl(repo, taskArgs('T01-d', 'design'));
+  writeOutput(repo, 'T01-d');
+  writeSummary(repo, 'T01-d', done());
+  writeTaskFile(repo, 'T01-d', 'findings.md', '- env: 无 jsdom → 用 VM\n- env：无 jsdom → 用 VM\n- src/a.js#x — 业务事实\n- 坑: 业务坑 → 规避\n');
+  ctl(repo, taskArgs('T02-running', 'explore'));
+  writeTaskFile(repo, 'T02-running', 'findings.md', '- env: 未完成任务的行\n');
+  assert.equal(ctl(repo, taskArgs('T03-r', 'review', ['--refs', 'T01'])).code, 0);
+  const brief = readBrief(repo, 'T03-r');
+  assert.equal(brief.match(/无 jsdom/g).length, 1);
+  assert.doesNotMatch(brief, /业务|未完成任务|findings\.md|KNOWLEDGE/);
+  ctl(repo, taskArgs('T04-d', 'design'));
+  assert.doesNotMatch(readBrief(repo, 'T04-d'), /环境提示/);
+});
+
+test('refs: 引用 output.md 时连带 tmp/verify/；changed.txt 不连带；其他 tmp 仍拦截', () => {
+  const repo = setup();
+  ctl(repo, taskArgs('T01-d', 'design'));
+  writeOutput(repo, 'T01-d');
+  writeTaskFile(repo, 'T01-d', 'tmp/verify/sim.mjs', '1\n');
+  writeTaskFile(repo, 'T01-d', 'tmp/changed.txt', '');
+  assert.equal(ctl(repo, taskArgs('T02-r', 'review', ['--refs', 'T01'])).code, 0);
+  assert.match(readBrief(repo, 'T02-r'), /tasks\/T01-d\/tmp\/verify\//);
+  assert.equal(ctl(repo, taskArgs('T03-r', 'review', ['--refs', 'T01:tmp/changed.txt'])).code, 0);
+  assert.doesNotMatch(readBrief(repo, 'T03-r'), /tmp\/verify/);
+  assert.equal(ctl(repo, taskArgs('T04-r', 'review', ['--refs', 'T01:tmp/verify/sim.mjs'])).code, 4);
+});

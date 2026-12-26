@@ -54,7 +54,7 @@ TDD / 逐片 / 规范审查开关矩阵、`r_base` 锚点、cross-review、片�
 - **失效修订**：确认某条知识失效时，只改写或删除该陈述，保留同篇仍成立的内容；仅当整篇不再有复用价值时才删除文章。证据不足的单条发现不写入文章，在 `output.md` 说明未采纳原因；只有整批未处理完才标 `PARTIAL`。
 - **单写者与原子替换**：普通 worker 各写自己的 findings；curate 只与只读 Task 并行，curate 间串行，不与 `exec` 并行。文章在自己的 `tmp/` 写完整后 `mv -f` 替换。
 - **索引与记账**：`KNOWLEDGE.md` 在 `task-init` / `verify` 时按每篇一行生成（主题｜范围｜摘要｜行数）；只保留「摘要」「范围」两个头字段。超长（>100 行）、缺摘要、主题数 >20 时告警。`job.json` 用 findings 内容哈希记录消费；只有 curate `DONE` 才记账，追加 findings 会重新待沉淀；两次未完成后放弃，已放弃 findings 不再注入后续 brief。
-- **门禁与并行**：`.jobs/` 不参与工作区快照，因此 curate 只与只读 Task 并行时，`verify` 仍可执行源码零改动与 HEAD 核对；不与 `exec` 并行。review 的 brief 不含知识引用。
+- **门禁与并行**：`.jobs/` 不参与工作区快照，因此 curate 只与只读 Task 并行时，`verify` 仍可执行源码零改动与 HEAD 核对；不与 `exec` 并行。review 的 brief 不含知识引用，仅内联已返回 Task 的 `- env:` 行（脚本提取、去重、最多 20 条），不依赖 curate；引用 `output.md` 时自动连带该 Task 的 `tmp/verify/`。复审传上轮 review 与上版产物，以少量锚定换取不重复全量核验。已否决：按 `范围` 放行知识文章给盲审、放宽 `BLIND_OK` 到任意 `tmp/` 文件、复审专用 CLI flag。
 - **失败语义**：单条发现证据不足时在 `output.md` 说明未采纳，整批仍可 `DONE` 并记账；只有整批未处理完才 `PARTIAL`。curate 两次未完成后标为 abandoned，后续 brief 不再注入该 findings。
 - **已知取舍**：不做按范围过滤注入、自动巡检、过期机制、标签或向量检索；真实任务证明现有方式不足后再考虑。
 

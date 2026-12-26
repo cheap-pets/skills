@@ -67,7 +67,7 @@ jobs-ctl task-init <job_dir> <Txx-slug> --profile <explore|design|exec|review> \
 - `--refs`：`Txx` 默认指向 `output.md`（无则 `tmp/changed.txt`）；`Txx:文件` 指定文件；其余为仓库路径。
 - `exec` 必须指定范围：用户点名路径或 `--scope-from <最新 design/explore Txx>`（取其 `建议范围`），不得全仓。
 - `--rework`：以最新同类 Task 为父（无则取最新）；超 2 次 exit 5；局部返工仅在 `--done` 写 ID。
-- `review` 为盲审：refs 仅给原始需求/规格和待审产物（design 用 `Txx`；exec 用 `Txx:tmp/changed.txt`）；脚本拦截 `summary.md`。
+- `review` 盲审：refs 给需求与待审产物（design 用 `Txx`；exec 用 `Txx:tmp/changed.txt`），复审加上轮 review 与上版；拦截 `summary.md`。
 - 派发（≤4 行，**不内联 brief**）：按 `task-init` 输出派发。内置 `primary` / `peer` / `executor` 映射到 `jobs-primary` / `jobs-peer` / `jobs-executor`；自定义名称原样使用。
 
 > 你是 jobs 槽位子智能体。Task 目录：`<task_dir>`。先读其中 `brief.md`。追加约束：`<无 | 接续 | 并行 | 其他收紧约束>`。
@@ -86,7 +86,7 @@ jobs-ctl task-init <job_dir> <Txx-slug> --profile <explore|design|exec|review> \
 
 `PARTIAL` / `BLOCKED` / `REJECT` 按预设或 `composition.md` 的转移规则推进；仅剩 `[既有]` 的 `REJECT` 交用户取舍，不自行拍板。人工确认、范围变更等取舍用 `jobs-ctl note <job_dir> "<内容>"` 记入 `decisions.md`。全部完成后 `jobs-ctl report <job_dir>` 收尾。
 
-门禁仅做快照与 diff 检查；高风险 exec 用 `git worktree`。
+门禁只查快照 diff；高风险 exec 用 `git worktree`。
 
 ## Job 目录（`.jobs/<YYYYMMDD>-<slug>/`）
 

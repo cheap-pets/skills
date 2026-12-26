@@ -177,6 +177,22 @@ function extractIssueIndex(text) {
   return lines;
 }
 
+const ENV_HINT_MAX = 20;
+
+// 盲审只带走已返回 Task 的 `- env:` 行，findings 其余内容与知识文章仍屏蔽。
+function envHints(absJob) {
+  const hints = new Set();
+  for (const t of listTasks(absJob)) {
+    const file = path.join(t.dir, 'findings.md');
+    if (!fs.existsSync(path.join(t.dir, 'summary.md')) || !fs.existsSync(file)) continue;
+    for (const l of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+      const m = l.match(/^-\s*env[:：]\s*(.+)$/);
+      if (m) hints.add(Array.from(m[1].trim()).slice(0, ISSUE_LINE_MAX).join(''));
+    }
+  }
+  return [...hints].slice(-ENV_HINT_MAX);
+}
+
 const statusText = (s) => (s && s.status ? `${s.status}${s.type ? `(${s.type})` : ''}` : 'RUNNING');
 
 function reworkDepth(tasks, meta) {
@@ -422,6 +438,12 @@ function cmdTaskInit(args, internal = {}) {
     refs.unshift(relRef(root, path.join(taskDir, 'input.md')));
   }
 
+  // 引用某 Task 的 output.md 时，连带它的可复跑核对脚本目录。
+  for (const r of [...refs]) {
+    const m = r.match(/^(.*\/tasks\/[^/]+)\/output\.md$/);
+    if (m && fs.existsSync(path.resolve(root, m[1], 'tmp', 'verify'))) refs.push(`${m[1]}/tmp/verify/`);
+  }
+
   const k = internal.curate;
   if (!ctx.blind) {
     renderKnowledge(absJob);
@@ -431,6 +453,7 @@ function cmdTaskInit(args, internal = {}) {
     for (const r of extra) if (!refs.includes(r)) refs.push(r);
   }
 
+  const hints = ctx.blind ? envHints(absJob) : [];
   const brief = [
     `# ${slug}`,
     `- 协议态: ${profile}`,
@@ -441,6 +464,7 @@ function cmdTaskInit(args, internal = {}) {
     '- 完成判据:',
     ...done.map((d) => `  - ${d}`),
     `- 参考输入: ${refs.length ? refs.join(', ') : '无'}`,
+    ...(hints.length ? ['- 环境提示（先前 Task 记录的工具/环境坑，不是判定依据）:', ...hints.map((h) => `  - ${h}`)] : []),
     `- 验证命令: ${opt.verify || '无'}`,
     `- 角色: ${opt.role ? norm(opt.role) : '无'}`,
     ''
